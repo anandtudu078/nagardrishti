@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
+import math
 import os
 import re
 import secrets
@@ -22,15 +24,23 @@ TICKET_FIELDS = (
     "id,tracking_code,category,summary,ward,status,latitude,longitude,photo_url,"
     "resolution_photo_url,upvote_count,created_at,escalated_at,resolved_at"
 )
+logger = logging.getLogger(__name__)
 
-supabase = None
-if os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
-    try:
-        from supabase import create_client
 
-        supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
-    except Exception:
-        supabase = None
+def _create_supabase_client():
+    url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not url or not key:
+        return None
+    from supabase import create_client
+
+    return create_client(url, key)
+
+
+try:
+    supabase = _create_supabase_client()
+except Exception:
+    supabase = None
 
 
 class TicketCreate(BaseModel):
@@ -90,6 +100,23 @@ def _require_supabase():
     return supabase
 
 
+def _distance_m(latitude: float, longitude: float, row: dict[str, Any]) -> float:
+    try:
+        row_latitude = math.radians(float(row["latitude"]))
+        row_longitude = math.radians(float(row["longitude"]))
+    except (KeyError, TypeError, ValueError):
+        return math.inf
+    latitude_radians = math.radians(latitude)
+    longitude_radians = math.radians(longitude)
+    delta_latitude = row_latitude - latitude_radians
+    delta_longitude = row_longitude - longitude_radians
+    haversine = (
+        math.sin(delta_latitude / 2) ** 2
+        + math.cos(latitude_radians) * math.cos(row_latitude) * math.sin(delta_longitude / 2) ** 2
+    )
+    return 6_371_000 * 2 * math.asin(min(1, math.sqrt(haversine)))
+
+
 def _all_tickets(
     ward: str | None = None,
     latitude: float | None = None,
@@ -98,14 +125,26 @@ def _all_tickets(
 ) -> list[dict[str, Any]]:
     database = _require_supabase()
     if latitude is not None and longitude is not None:
-        result = database.rpc(
-            "find_nearby_tickets",
-            {"lat": latitude, "lng": longitude, "radius_m": radius_m, "p_category": None},
-        ).execute()
-        rows = result.data or []
+        try:
+            result = database.rpc(
+                "find_nearby_tickets",
+                {"lat": latitude, "lng": longitude, "radius_m": radius_m, "p_category": None},
+            ).execute()
+            rows = result.data or []
+        except Exception:
+            logger.warning("Nearby ticket RPC failed; falling back to public.tickets select", exc_info=True)
+            result = database.table("tickets").select(TICKET_FIELDS).order("created_at", desc=True).execute()
+            rows = result.data or []
+            rows = [row for row in rows if _distance_m(latitude, longitude, row) <= radius_m]
     else:
         rows = database.table("tickets").select(TICKET_FIELDS).order("created_at", desc=True).execute().data or []
-    return [row for row in rows if not ward or row["ward"] == ward]
+    return [row for row in rows if not ward or row.get("ward") == ward]
+
+
+def _is_strict_prod() -> bool:
+    strict_prod = os.getenv("STRICT_PROD", "").strip().lower() in {"1", "true", "yes", "on"}
+    environment = (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT") or "").strip().lower()
+    return strict_prod or environment not in {"development", "dev", "local", "test"}
 
 
 def _get_ticket(ticket_id: str) -> dict[str, Any] | None:
@@ -143,7 +182,11 @@ def list_tickets(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Ticket service is temporarily unavailable") from exc
+        logger.exception("Ticket listing failed")
+        detail = "Ticket service is temporarily unavailable"
+        if not _is_strict_prod():
+            detail = f"Ticket service error: {exc}"
+        raise HTTPException(status_code=503, detail=detail) from exc
     if category:
         rows = [row for row in rows if row["category"] == category]
     if status:

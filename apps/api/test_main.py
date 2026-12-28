@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -16,6 +17,47 @@ class NearbySupabase:
         self.rpc_name = name
         self.rpc_args = args
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=[]))
+
+
+class TableQuery:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def select(self, fields):
+        return self
+
+    def order(self, field, desc=False):
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=self.rows)
+
+
+class RpcUnavailableSupabase:
+    def __init__(self, rows):
+        self.rows = rows
+        self.table_name = None
+
+    def rpc(self, name, args):
+        raise RuntimeError("find_nearby_tickets function is unavailable")
+
+    def table(self, name):
+        self.table_name = name
+        return TableQuery(self.rows)
+
+
+class BrokenSupabase:
+    def table(self, name):
+        return self
+
+    def select(self, fields):
+        return self
+
+    def order(self, field, desc=False):
+        return self
+
+    def execute(self):
+        raise RuntimeError("database connection failed")
 
 
 def test_ticket_endpoints_require_supabase(monkeypatch):
@@ -46,6 +88,84 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
     assert database.rpc_args == {
         "lat": 25.6, "lng": 85.1, "radius_m": 8000, "p_category": None,
     }
+
+
+def test_supabase_client_strips_url_slashes_and_accepts_legacy_and_new_keys(monkeypatch):
+    received = []
+
+    def create_client(url, key):
+        received.append((url, key))
+        return object()
+
+    monkeypatch.setitem(sys.modules, "supabase", SimpleNamespace(create_client=create_client))
+    monkeypatch.setenv("SUPABASE_URL", " https://example.supabase.co/// ")
+    for key in ("legacy-jwt-key", "sb_secret_server-key", "sb_publishable_client-key"):
+        monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", f" {key} ")
+        assert main._create_supabase_client() is not None
+
+    assert received == [
+        ("https://example.supabase.co", "legacy-jwt-key"),
+        ("https://example.supabase.co", "sb_secret_server-key"),
+        ("https://example.supabase.co", "sb_publishable_client-key"),
+    ]
+
+
+def test_nearby_ticket_list_falls_back_to_direct_table_select(monkeypatch):
+    rows = [
+        {"id": "near", "latitude": 25.6, "longitude": 85.1, "ward": "Ward 1"},
+        {"id": "far", "latitude": 25.6, "longitude": 85.3, "ward": "Ward 1"},
+    ]
+    database = RpcUnavailableSupabase(rows)
+    monkeypatch.setattr(main, "supabase", database)
+
+    response = client.get("/api/tickets?lat=25.6&lng=85.1&radius_m=1000")
+
+    assert response.status_code == 200
+    assert [ticket["id"] for ticket in response.json()] == ["near"]
+    assert database.table_name == "tickets"
+
+
+def test_ticket_list_logs_and_returns_diagnostic_detail_outside_strict_prod(monkeypatch, caplog):
+    monkeypatch.setattr(main, "supabase", BrokenSupabase())
+    monkeypatch.setenv("APP_ENV", "development")
+
+    with caplog.at_level("ERROR"):
+        response = client.get("/api/tickets")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Ticket service error: database connection failed"
+    assert any(record.exc_info for record in caplog.records)
+
+
+def test_ticket_list_hides_diagnostic_detail_in_strict_prod(monkeypatch):
+    monkeypatch.setattr(main, "supabase", BrokenSupabase())
+    monkeypatch.setenv("APP_ENV", "production")
+
+    response = client.get("/api/tickets")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Ticket service is temporarily unavailable"
+
+
+def test_nearby_ticket_list_returns_empty_when_rpc_and_table_have_no_rows(monkeypatch):
+    monkeypatch.setattr(main, "supabase", RpcUnavailableSupabase([]))
+
+    response = client.get("/api/tickets?lat=25.6&lng=85.1&radius_m=1000")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_ticket_list_hides_diagnostics_when_environment_is_unset(monkeypatch):
+    monkeypatch.setattr(main, "supabase", BrokenSupabase())
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("STRICT_PROD", raising=False)
+
+    response = client.get("/api/tickets")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Ticket service is temporarily unavailable"
 
 
 def test_nearby_ticket_list_requires_coordinate_pair(monkeypatch):
