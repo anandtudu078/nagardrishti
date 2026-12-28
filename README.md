@@ -1,34 +1,27 @@
 # NagarDrishti
 
-Real-time civic issue reporting for Patna Ward 14: a mobile-first citizen intake, admin GIS dashboard, 50-meter duplicate checks and upvoting, optional Gemini photo tagging, voice notes, and seven-day escalation packets.
+Real-time civic issue reporting with a mobile-first citizen intake, admin GIS dashboard, 50-meter duplicate checks and upvoting, optional Gemini photo tagging, voice notes, and seven-day escalation packets. Maps center on the visitor's location and use OpenStreetMap Nominatim to resolve or search localities.
 
 ## Monorepo layout
 
 - `apps/web` — Next.js App Router, TypeScript, Tailwind CSS, and client-only React-Leaflet maps.
 - `apps/api` — FastAPI service with an isolated Python virtual environment.
 - `supabase/migrations` — PostGIS schema, ticket/upvote tables, and nearby-ticket RPC.
-- `scripts/seed_ward_demo.py` — repeatable six-ticket Patna Ward 14 seed data.
 
 ## Requirements
 
 - Python 3.11 or newer.
 - Node.js 20 or newer and npm.
-- Optional Supabase project with PostGIS and a service-role key.
+- Supabase project with PostGIS and a service-role key (required for ticket operations).
 - Optional Google Gemini API key.
 
-The API starts in safe in-memory demo mode when Supabase or Gemini credentials are not configured. Demo mode includes six Ward 14 reports, a pothole pair about 18 meters apart, and one pending pothole report older than seven days.
+Without Supabase configuration, the API reports ticket services as unavailable and does not create or return local ticket fixtures. Photo classification still has a safe local fallback when Gemini is unavailable.
 
-## Database setup (optional for local demo)
+## Database setup
 
 Apply `supabase/migrations/001_init_nagardrishti.sql` to your Supabase project's SQL Editor. It enables PostGIS, stores coordinates as `GEOGRAPHY(POINT, 4326)`, creates the GIST index and `find_nearby_tickets` RPC, and enforces proof photos on resolved tickets. API requests perform the default duplicate lookup within 50 meters.
 
-For seed data, configure the API environment first and run the seed script from the repository root:
-
-```powershell
-.\apps\api\.venv\Scripts\python.exe scripts\seed_ward_demo.py
-```
-
-The script replaces only its six fixed `ND-W14-DEMO-*` tracking codes and creates 12 unique upvotes on the nearby match.
+No demo tickets are seeded. Use the citizen intake or the API to create real reports after configuring Supabase.
 
 ## Run locally (Windows PowerShell)
 
@@ -43,7 +36,7 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Leave the Supabase and Gemini values blank to use demo mode, or populate `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `GEMINI_API_KEY` in `apps/api/.env`. Then start the API:
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `apps/api/.env` for ticket storage; `GEMINI_API_KEY` is optional. Then start the API:
 
 ```powershell
 python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
@@ -62,7 +55,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. To point the browser app at a deployed API, set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` and restart the web server. The Leaflet map uses OpenStreetMap tiles and needs network access; if GPS is unavailable or denied, tap the map or drag its pin.
+Open `http://localhost:3000`. To point the browser app at a deployed API, set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` and restart the web server. Location permission is requested on load; if GPS is unavailable or denied, use Locate Me to retry, search for a place, or tap and drag the map pin. OpenStreetMap tiles and Nominatim locality lookup require network access.
 
 ### API tests
 
@@ -85,7 +78,9 @@ Create a Python web service with Root Directory `apps/api`, Build Command `pip i
 
 ### Operational notes
 
-- `POST /api/escalations/run` creates a JSON follow-up packet and marks pending tickets older than seven days as escalated. Schedule this endpoint with a trusted scheduler if automatic production runs are needed; it is also available as an admin demo action.
-- Configure Supabase storage and access policies before using this demo's inline image data for sustained production traffic; inline data URLs are convenient for a short hackathon demo, not a long-term media store.
+- `POST /api/escalations/run` creates a JSON follow-up packet and marks pending tickets older than seven days as escalated. Schedule this endpoint with a trusted scheduler if automatic production runs are needed; it is also available from the admin workspace.
+- `GET /api/tickets` accepts `lat`, `lng`, and `radius_m` to fetch reports near the active map location; citizen view uses 5km and admin view uses 10km. Duplicate checks continue to use a 50m default radius.
+- Browser geolocation requires permission and a secure context (localhost or HTTPS). Nominatim is a public community service; keep lookup traffic modest and follow the OpenStreetMap usage policy.
+- Configure Supabase storage and access policies before using inline image data for sustained production traffic; data URLs are suitable for local testing, not long-term media storage.
 - Voice input uses the browser Web Speech API when available. It degrades to a typed note if the browser lacks support or microphone permission.
 - Do not commit `.env` / `.env.local` files or real credentials. Commit only the provided `.env.example` templates.

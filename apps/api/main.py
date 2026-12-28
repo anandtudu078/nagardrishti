@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import base64
 import json
-import math
 import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
-from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
@@ -26,22 +24,19 @@ TICKET_FIELDS = (
 )
 
 supabase = None
-supabase_configured = bool(os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
-if supabase_configured:
+if os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
     try:
         from supabase import create_client
 
         supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
     except Exception:
-        # A local demo remains available if service initialization fails.
         supabase = None
-        supabase_configured = False
 
 
 class TicketCreate(BaseModel):
     category: Category
     summary: str = Field(min_length=5, max_length=500)
-    ward: str = Field(default="Ward 14", min_length=1, max_length=80)
+    ward: str = Field(min_length=1, max_length=80)
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     photo_url: str = Field(min_length=1, max_length=2_000_000)
@@ -78,42 +73,6 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _fallback_tickets() -> dict[str, dict[str, Any]]:
-    now = datetime.now(timezone.utc)
-    samples = [
-        ("ND-W14-DEMO-001", "pothole", "Deep pothole near the Ward 14 community clinic", 25.60930, 85.13760, 9, 0),
-        ("ND-W14-DEMO-002", "pothole", "Road surface broken beside the community clinic", 25.60946, 85.13760, 3, 12),
-        ("ND-W14-DEMO-003", "garbage", "Overflowing waste bin at the market entrance", 25.61110, 85.13920, 2, 4),
-        ("ND-W14-DEMO-004", "streetlight", "Streetlight not working on the school lane", 25.60780, 85.13570, 5, 6),
-        ("ND-W14-DEMO-005", "drainage", "Blocked roadside drain after recent rain", 25.61230, 85.13640, 1, 3),
-        ("ND-W14-DEMO-006", "water", "Water pipe leak near the bus stop", 25.60690, 85.14010, 4, 2),
-    ]
-    result: dict[str, dict[str, Any]] = {}
-    for tracking, category, summary, lat, lng, days_old, votes in samples:
-        ticket_id = str(uuid4())
-        created = (now - timedelta(days=days_old)).isoformat()
-        result[ticket_id] = {
-            "id": ticket_id,
-            "tracking_code": tracking,
-            "category": category,
-            "summary": summary,
-            "ward": "Ward 14",
-            "status": "pending",
-            "latitude": lat,
-            "longitude": lng,
-            "photo_url": "https://placehold.co/800x600?text=Civic+issue+photo",
-            "resolution_photo_url": None,
-            "upvote_count": votes,
-            "created_at": created,
-            "escalated_at": None,
-            "resolved_at": None,
-            "_voters": set(),
-        }
-    return result
-
-
-demo_tickets = _fallback_tickets()
-
 app = FastAPI(title="NagarDrishti API", version="1.0.0")
 origins = [origin.strip() for origin in os.getenv("WEB_ORIGIN", "http://localhost:3000").split(",") if origin.strip()]
 app.add_middleware(
@@ -125,37 +84,34 @@ app.add_middleware(
 )
 
 
-def _clean_ticket(row: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in row.items() if not key.startswith("_")}
+def _require_supabase():
+    if supabase is None:
+        raise HTTPException(status_code=503, detail="Ticket storage is unavailable; configure Supabase to use ticket services")
+    return supabase
 
 
-def _all_tickets(ward: str | None = None) -> list[dict[str, Any]]:
-    if supabase is not None:
-        query = supabase.table("tickets").select(TICKET_FIELDS).order("created_at", desc=True)
-        if ward:
-            query = query.eq("ward", ward)
-        return query.execute().data or []
-    rows = [_clean_ticket(row) for row in demo_tickets.values()]
-    if ward:
-        rows = [row for row in rows if row["ward"] == ward]
-    return sorted(rows, key=lambda row: row["created_at"], reverse=True)
+def _all_tickets(
+    ward: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    radius_m: float = 5000,
+) -> list[dict[str, Any]]:
+    database = _require_supabase()
+    if latitude is not None and longitude is not None:
+        result = database.rpc(
+            "find_nearby_tickets",
+            {"lat": latitude, "lng": longitude, "radius_m": radius_m, "p_category": None},
+        ).execute()
+        rows = result.data or []
+    else:
+        rows = database.table("tickets").select(TICKET_FIELDS).order("created_at", desc=True).execute().data or []
+    return [row for row in rows if not ward or row["ward"] == ward]
 
 
 def _get_ticket(ticket_id: str) -> dict[str, Any] | None:
-    if supabase is not None:
-        result = supabase.table("tickets").select(TICKET_FIELDS).eq("id", ticket_id).maybe_single().execute()
-        return result.data
-    row = demo_tickets.get(ticket_id)
-    return _clean_ticket(row) if row else None
-
-
-def _distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    earth_radius_m = 6_371_000
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    delta_phi = math.radians(lat2 - lat1)
-    delta_lambda = math.radians(lng2 - lng1)
-    value = math.sin(delta_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
-    return 2 * earth_radius_m * math.atan2(math.sqrt(value), math.sqrt(1 - value))
+    database = _require_supabase()
+    result = database.table("tickets").select(TICKET_FIELDS).eq("id", ticket_id).maybe_single().execute()
+    return result.data
 
 
 def _make_tracking_code() -> str:
@@ -166,7 +122,7 @@ def _make_tracking_code() -> str:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "mode": "supabase" if supabase is not None else "demo",
+        "mode": "supabase" if supabase is not None else "unavailable",
         "gemini_enabled": bool(os.getenv("GEMINI_API_KEY")),
     }
 
@@ -176,9 +132,16 @@ def list_tickets(
     ward: str | None = Query(default=None),
     category: Category | None = Query(default=None),
     status: TicketStatus | None = Query(default=None),
+    lat: float | None = Query(default=None, ge=-90, le=90),
+    lng: float | None = Query(default=None, ge=-180, le=180),
+    radius_m: float = Query(default=5000, gt=0, le=50000),
 ) -> list[dict[str, Any]]:
+    if (lat is None) != (lng is None):
+        raise HTTPException(status_code=422, detail="Both lat and lng are required for nearby ticket queries")
     try:
-        rows = _all_tickets(ward)
+        rows = _all_tickets(ward, lat, lng, radius_m)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Ticket service is temporarily unavailable") from exc
     if category:
@@ -226,7 +189,7 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
             confidence = max(0.0, min(float(payload.get("confidence", 0.7)), 1.0))
             used_ai = True
         except Exception:
-            # Do not leak provider response data or credentials; continue with local demo classification.
+            # Do not leak provider response data or credentials; continue with local classification.
             used_ai = False
     if not used_ai:
         text = f"{request.description}".lower()
@@ -239,31 +202,24 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
         }
         category = next((name for name, words in keywords.items() if any(word in text for word in words)), "other")
         summary = summary or "Civic issue reported from photo"
-    return {"category": category, "summary": summary, "confidence": confidence, "source": "gemini" if used_ai else "demo"}
+    return {"category": category, "summary": summary, "confidence": confidence, "source": "gemini" if used_ai else "local"}
 
 
 @app.post("/api/tickets/check-duplicates")
 def check_duplicates(request: DuplicateCheck) -> dict[str, Any]:
     try:
-        if supabase is not None:
-            result = supabase.rpc(
-                "find_nearby_tickets",
-                {
-                    "lat": request.latitude,
-                    "lng": request.longitude,
-                    "radius_m": request.radius_m,
-                    "p_category": request.category,
-                },
-            ).execute()
-            nearby = result.data or []
-        else:
-            nearby = []
-            for ticket in _all_tickets():
-                if request.category and ticket["category"] != request.category:
-                    continue
-                distance = _distance_m(request.latitude, request.longitude, ticket["latitude"], ticket["longitude"])
-                if distance <= request.radius_m:
-                    nearby.append({**ticket, "distance_m": round(distance, 1)})
+        result = _require_supabase().rpc(
+            "find_nearby_tickets",
+            {
+                "lat": request.latitude,
+                "lng": request.longitude,
+                "radius_m": request.radius_m,
+                "p_category": request.category,
+            },
+        ).execute()
+        nearby = result.data or []
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Duplicate check is temporarily unavailable") from exc
     return {"radius_m": request.radius_m, "matches": nearby, "has_duplicate": bool(nearby)}
@@ -283,40 +239,28 @@ def create_ticket(request: TicketCreate) -> dict[str, Any]:
         "photo_url": request.photo_url,
     }
     try:
-        if supabase is not None:
-            result = supabase.table("tickets").insert(values).execute()
-            if not result.data:
-                raise RuntimeError("Ticket insert returned no row")
-            return result.data[0]
+        result = _require_supabase().table("tickets").insert(values).execute()
+        if not result.data:
+            raise RuntimeError("Ticket insert returned no row")
+        return result.data[0]
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not save this ticket") from exc
-    ticket = {"id": str(uuid4()), **values, "resolution_photo_url": None, "upvote_count": 0,
-              "created_at": now_iso(), "escalated_at": None, "resolved_at": None, "_voters": set()}
-    demo_tickets[ticket["id"]] = ticket
-    return _clean_ticket(ticket)
 
 
 @app.post("/api/tickets/{ticket_id}/upvote")
 def upvote_ticket(ticket_id: str, request: UpvoteRequest) -> dict[str, Any]:
     try:
-        if supabase is not None:
-            supabase.table("ticket_upvotes").insert({"ticket_id": ticket_id, "voter_key": request.voter_key}).execute()
-            row = _get_ticket(ticket_id)
-            if row is None:
-                raise HTTPException(status_code=404, detail="Ticket not found")
-            return row
+        _require_supabase().table("ticket_upvotes").insert({"ticket_id": ticket_id, "voter_key": request.voter_key}).execute()
+        row = _get_ticket(ticket_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        return row
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=409, detail="This device has already upvoted or the ticket was not found") from exc
-    ticket = demo_tickets.get(ticket_id)
-    if ticket is None:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-    if request.voter_key in ticket["_voters"]:
-        raise HTTPException(status_code=409, detail="This device has already upvoted this ticket")
-    ticket["_voters"].add(request.voter_key)
-    ticket["upvote_count"] += 1
-    return _clean_ticket(ticket)
 
 
 @app.patch("/api/tickets/{ticket_id}/status")
@@ -330,20 +274,14 @@ def update_ticket_status(ticket_id: str, request: StatusUpdate) -> dict[str, Any
     elif request.status == "escalated":
         values["escalated_at"] = now_iso()
     try:
-        if supabase is not None:
-            result = supabase.table("tickets").update(values).eq("id", ticket_id).execute()
-            if not result.data:
-                raise HTTPException(status_code=404, detail="Ticket not found")
-            return result.data[0]
+        result = _require_supabase().table("tickets").update(values).eq("id", ticket_id).execute()
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        return result.data[0]
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update ticket status") from exc
-    ticket = demo_tickets.get(ticket_id)
-    if ticket is None:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-    ticket.update(values)
-    return _clean_ticket(ticket)
 
 
 @app.post("/api/escalations/run")
@@ -358,12 +296,8 @@ def run_escalations() -> dict[str, Any]:
         escalated: list[dict[str, Any]] = []
         for ticket in candidates:
             update = {"status": "escalated", "escalated_at": now_iso()}
-            if supabase is not None:
-                result = supabase.table("tickets").update(update).eq("id", ticket["id"]).execute()
-                updated = result.data[0] if result.data else {**ticket, **update}
-            else:
-                demo_tickets[ticket["id"]].update(update)
-                updated = _clean_ticket(demo_tickets[ticket["id"]])
+            result = _require_supabase().table("tickets").update(update).eq("id", ticket["id"]).execute()
+            updated = result.data[0] if result.data else {**ticket, **update}
             escalated.append({key: updated[key] for key in (
                 "id", "tracking_code", "category", "summary", "ward", "status", "created_at", "escalated_at"
             )})

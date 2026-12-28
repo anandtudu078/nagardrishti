@@ -3,8 +3,22 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, categoryLabel, statusLabel, type Ticket, type TicketStatus } from "@/lib/api";
+import LocationControls from "@/components/LocationControls";
+import type { Coordinate } from "@/lib/location";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-full min-h-[400px] animate-pulse bg-slate-100" /> });
+
+type AdminDashboardProps = {
+  location: Coordinate | null;
+  userLocation: Coordinate | null;
+  locality: string;
+  locationError: string;
+  locating: boolean;
+  onLocate: () => void;
+  onSelect: (location: Coordinate) => void;
+  onLocationChange: (location: Coordinate) => void;
+};
+
 type QuickFilter = "all" | "road" | "waste" | "water" | "streetlight" | "escalated";
 const quickFilters: Array<{ key: QuickFilter; label: string }> = [
   { key: "all", label: "All" },
@@ -44,13 +58,14 @@ async function imageDataUrl(file: File): Promise<string> {
   });
 }
 
-export default function AdminDashboard() {
+export default function AdminDashboard({ location, userLocation, locality, locationError, locating, onLocate, onSelect }: AdminDashboardProps) {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [ward, setWard] = useState("all");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [ticketsError, setTicketsError] = useState(false);
   const [notice, setNotice] = useState("");
   const [escalationPacket, setEscalationPacket] = useState<{ generated_at: string; count: number; tickets: Ticket[] } | null>(null);
   const [resolutionOpen, setResolutionOpen] = useState(false);
@@ -59,16 +74,30 @@ export default function AdminDashboard() {
   const proofInput = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
+    if (!location) {
+      setTickets([]);
+      setSelectedId(null);
+      setTicketsError(false);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setTicketsError(false);
     try {
       const search = new URLSearchParams();
+      search.set("lat", String(location[0]));
+      search.set("lng", String(location[1]));
+      search.set("radius_m", "10000");
       if (ward !== "all") search.set("ward", ward);
-      const rows = await api<Ticket[]>(`/api/tickets${search.size ? `?${search}` : ""}`);
+      const rows = await api<Ticket[]>(`/api/tickets?${search}`);
       setTickets(rows);
       setSelectedId((current) => current && rows.some((ticket) => ticket.id === current) ? current : rows[0]?.id ?? null);
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load the dashboard."); }
+    } catch (error) {
+      setTicketsError(true);
+      setNotice(error instanceof Error ? error.message : "Could not load the dashboard.");
+    }
     finally { setLoading(false); }
-  }, [ward]);
+  }, [ward, location]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -137,6 +166,11 @@ export default function AdminDashboard() {
 
   return (
     <div className="space-y-5">
+      <section aria-label="Active map location" className="rounded-2xl border border-white bg-white p-3 shadow-soft sm:p-4">
+        <div className="mb-2"><h2 className="text-sm font-bold">Nearby area</h2><p className="text-xs text-slate-600">{locality || (location ? "Resolving locality…" : "Set a location to load reports nearby.")}</p></div>
+        <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={onSelect} />
+      </section>
+
       <section aria-label="Ticket summary" className="grid grid-cols-2 gap-2 bg-sand/95 sm:gap-3 lg:sticky lg:top-0 lg:z-30 lg:grid-cols-4 lg:py-2 lg:backdrop-blur">
         {[
           { label: "Reports in view", value: counts.total, color: "text-ink", icon: "◉" },
@@ -149,7 +183,7 @@ export default function AdminDashboard() {
       <section className="grid min-w-0 gap-5 xl:grid-cols-[minmax(320px,.75fr)_minmax(0,1.45fr)]">
         <div className="overflow-hidden rounded-3xl border border-white bg-white shadow-soft xl:col-start-2 xl:row-start-1">
           <div className="border-b border-slate-100 p-3 sm:p-5">
-            <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Ward issue map</h2><p className="text-xs text-slate-600">Color and labels show each ticket status.</p></div>
+            <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Nearby issue map</h2><p className="text-xs text-slate-600">{locality || "Choose a location"} · color shows ticket status.</p></div>
               <select aria-label="Filter by ward" value={ward} onChange={(event) => setWard(event.target.value)} className="tap-target max-w-36 rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold sm:max-w-none"><option value="all">All wards</option>{wards.map((item) => <option key={item}>{item}</option>)}</select>
             </div>
             <div role="group" aria-label="Filter tickets" className="mt-3 -mx-1 overflow-x-auto overscroll-x-contain px-1 pb-1">
@@ -158,8 +192,9 @@ export default function AdminDashboard() {
               </div>
             </div>
           </div>
-          <div className="h-[48dvh] min-h-[320px] sm:h-[460px] xl:h-[min(68dvh,720px)]">
-            {loading ? <div aria-label="Loading map" className="h-full animate-pulse bg-slate-100" /> : <MapView tickets={visibleTickets} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} />}
+          <div className="relative h-[48dvh] min-h-[320px] sm:h-[460px] xl:h-[min(68dvh,720px)]">
+            {loading ? <div aria-label="Loading map" className="h-full animate-pulse bg-slate-100" /> : <MapView tickets={visibleTickets} location={location} userLocation={userLocation} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} />}
+            {!loading && !ticketsError && !tickets.length && <p className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[min(90%,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">{location ? "No issues reported in this area yet. Be the first to report." : "Choose a location to see nearby issues."}</p>}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 px-3 py-3 text-xs text-slate-700 sm:px-4"><span>🟡 Pending</span><span>🔵 In Progress</span><span>🔴 Escalated</span><span>🟢 Resolved &amp; Verified</span><span className="ml-auto">{visibleTickets.length} visible</span></div>
         </div>
@@ -179,7 +214,7 @@ export default function AdminDashboard() {
             <div className="flex items-center justify-between gap-2"><div><h2 className="text-lg font-bold">Ticket inspection</h2><p className="text-xs text-slate-600">Select a report to review details.</p></div><button onClick={() => void refresh()} className="tap-target rounded-lg border border-slate-300 px-3 text-xs font-semibold">Refresh</button></div>
             <div className="mt-4 max-h-52 space-y-2 overflow-auto">
               {visibleTickets.map((ticket) => <button key={ticket.id} onClick={() => { setSelectedId(ticket.id); setDetailOpen(true); }} className={`w-full rounded-xl border p-3 text-left ${selectedId === ticket.id ? "border-leaf bg-mint/60" : "border-slate-200 hover:bg-sand"}`}><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-bold text-leaf">{ticket.tracking_code}</span><span className="text-xs font-semibold text-slate-700">▲ {ticket.upvote_count}</span></div><p className="mt-1 line-clamp-2 text-sm">{ticket.summary}</p><div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] text-slate-700">{categoryLabel(ticket.category)} · {ticket.ward}</span><StatusBadge status={ticket.status} /></div></button>)}
-              {!visibleTickets.length && !loading && <p className="rounded-xl bg-sand p-3 text-sm text-slate-700">No tickets match this filter.</p>}
+              {!visibleTickets.length && !loading && <p className="rounded-xl bg-sand p-3 text-sm text-slate-700">{ticketsError ? "Could not load nearby reports. Check the connection and refresh." : tickets.length ? "No tickets match this filter." : location ? "No issues reported in this area yet. Be the first to report." : "Choose a location to see nearby issues."}</p>}
               {loading && <div aria-label="Loading tickets" className="animate-pulse space-y-2 p-2"><div className="h-16 rounded-xl bg-slate-100" /><div className="h-16 rounded-xl bg-slate-100" /></div>}
             </div>
           </div>

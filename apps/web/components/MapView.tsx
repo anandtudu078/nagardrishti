@@ -1,17 +1,19 @@
 "use client";
 
 import L from "leaflet";
-import { MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { Category, Ticket } from "@/lib/api";
 import { useEffect } from "react";
+import type { Coordinate } from "@/lib/location";
 import "leaflet/dist/leaflet.css";
 
-const patna: [number, number] = [25.6093, 85.1376];
+const neutralCenter: Coordinate = [20, 0];
 
 type MapProps = {
   tickets?: Ticket[];
-  location?: [number, number];
-  onPick?: (location: [number, number]) => void;
+  location?: Coordinate | null;
+  userLocation?: Coordinate | null;
+  onPick?: (location: Coordinate) => void;
   onTicketSelect?: (ticket: Ticket) => void;
   resizeKey?: string | number | boolean;
   zoom?: number;
@@ -47,9 +49,9 @@ function MapClick({ onPick }: { onPick?: MapProps["onPick"] }) {
   return null;
 }
 
-function Recenter({ location }: { location: [number, number] }) {
+function Recenter({ location, zoom }: { location: Coordinate; zoom: number }) {
   const map = useMap();
-  useEffect(() => { map.setView(location, map.getZoom()); }, [location, map]);
+  useEffect(() => { map.setView(location, zoom); }, [location, map, zoom]);
   return null;
 }
 
@@ -77,17 +79,21 @@ function MapResize({ resizeKey }: { resizeKey?: MapProps["resizeKey"] }) {
   return null;
 }
 
-export default function MapView({ tickets = [], location, onPick, onTicketSelect, resizeKey, zoom = 15 }: MapProps) {
-  const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as [number, number] : patna);
+export default function MapView({ tickets = [], location, userLocation, onPick, onTicketSelect, resizeKey, zoom = 15 }: MapProps) {
+  const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as Coordinate : neutralCenter);
+  const mapZoom = location || tickets.length ? zoom : 2;
   return (
-    <MapContainer center={center} zoom={zoom} scrollWheelZoom className="h-full min-h-[280px] w-full rounded-2xl">
-      <Recenter location={center} />
+    <MapContainer center={center} zoom={mapZoom} scrollWheelZoom className="h-full min-h-[280px] w-full rounded-2xl">
+      <Recenter location={center} zoom={mapZoom} />
       <MapResize resizeKey={resizeKey} />
       <MapClick onPick={onPick} />
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
+      {userLocation && <CircleMarker center={userLocation} radius={8} pathOptions={{ color: "#ffffff", weight: 3, fillColor: "#2563eb", fillOpacity: 0.72 }}>
+        <Tooltip direction="top" offset={[0, -7]} permanent>You are here</Tooltip>
+      </CircleMarker>}
       {tickets.map((ticket) => (
         <Marker
           key={ticket.id}

@@ -6,7 +6,7 @@ create table if not exists public.tickets (
     tracking_code text not null unique,
     category text not null check (category in ('pothole', 'garbage', 'streetlight', 'water', 'drainage', 'other')),
     summary text not null,
-    ward text not null default 'Ward 14',
+    ward text not null,
     status text not null default 'pending' check (status in ('pending', 'in_progress', 'escalated', 'resolved')),
     latitude double precision not null check (latitude between -90 and 90),
     longitude double precision not null check (longitude between -180 and 180),
@@ -19,6 +19,8 @@ create table if not exists public.tickets (
     resolved_at timestamptz,
     constraint resolved_tickets_require_proof check (status <> 'resolved' or resolution_photo_url is not null)
 );
+
+alter table public.tickets alter column ward drop default;
 
 create index if not exists tickets_location_gist_idx on public.tickets using gist (location);
 create index if not exists tickets_ward_category_status_idx on public.tickets (ward, category, status);

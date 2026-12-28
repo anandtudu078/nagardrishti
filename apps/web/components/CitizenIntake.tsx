@@ -3,10 +3,22 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { api, categoryLabel, type Category, type Ticket } from "@/lib/api";
+import LocationControls from "@/components/LocationControls";
+import type { Coordinate } from "@/lib/location";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-[300px] animate-pulse rounded-2xl bg-slate-100" /> });
-const patna: [number, number] = [25.6093, 85.1376];
 const categories: Category[] = ["pothole", "garbage", "streetlight", "water", "drainage", "other"];
+
+type CitizenIntakeProps = {
+  location: Coordinate | null;
+  userLocation: Coordinate | null;
+  locality: string;
+  locationError: string;
+  locating: boolean;
+  onLocate: () => void;
+  onSelect: (location: Coordinate) => void;
+  onLocationChange: (location: Coordinate) => void;
+};
 
 type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
 type SpeechRecognitionLike = {
@@ -52,12 +64,15 @@ function voterKey(): string {
   return key;
 }
 
-export default function CitizenIntake() {
+export default function CitizenIntake({ location, userLocation, locality, locationError, locating, onLocate, onSelect, onLocationChange }: CitizenIntakeProps) {
   const [category, setCategory] = useState<Category>("pothole");
   const [summary, setSummary] = useState("");
-  const [location, setLocation] = useState<[number, number]>(patna);
+  const [ward, setWard] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
   const [matches, setMatches] = useState<Ticket[]>([]);
+  const [nearbyTickets, setNearbyTickets] = useState<Ticket[]>([]);
+  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [nearbyError, setNearbyError] = useState(false);
   const [checked, setChecked] = useState(false);
   const [allowDuplicate, setAllowDuplicate] = useState(false);
   const [trackingCode, setTrackingCode] = useState<string | null>(null);
@@ -69,6 +84,42 @@ export default function CitizenIntake() {
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!location) {
+      setWard("");
+      setNearbyTickets([]);
+      setNearbyLoading(false);
+      setNearbyError(false);
+      return;
+    }
+    const controller = new AbortController();
+    const search = new URLSearchParams({ lat: String(location[0]), lng: String(location[1]), radius_m: "5000" });
+    setNearbyLoading(true);
+    setNearbyError(false);
+    void api<Ticket[]>(`/api/tickets?${search}`, { signal: controller.signal })
+      .then(setNearbyTickets)
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === "AbortError") return;
+        setNearbyError(true);
+        setMessage(error instanceof Error ? error.message : "Could not load nearby reports.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setNearbyLoading(false);
+      });
+    return () => controller.abort();
+  }, [location]);
+
+  useEffect(() => {
+    if (!location) return;
+    if (locality === "Resolving locality…") {
+      setWard("");
+      return;
+    }
+    if (locality && locality !== "Resolving locality…") {
+      setWard((locality === "Locality unavailable" ? `${location[0].toFixed(5)}, ${location[1].toFixed(5)}` : locality).slice(0, 80));
+    }
+  }, [locality, location]);
 
   useEffect(() => {
     if (!message) return;
@@ -130,20 +181,8 @@ export default function CitizenIntake() {
     }
   }
 
-  function useGps() {
-    if (!navigator.geolocation) return setMessage("GPS is unavailable. Tap or drag the map pin to set a location.");
-    setMessage("Getting your location…");
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setLocation([position.coords.latitude, position.coords.longitude]);
-        setChecked(false); setMatches([]); setAllowDuplicate(false); setMessage("Location pinned.");
-      },
-      () => setMessage("Location permission was denied. Tap or drag the map pin to set a location."),
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
-  }
-
   async function findMatches() {
+    if (!location) return setMessage("Choose a location with GPS, search, or a map pin before checking nearby reports.");
     setBusy(true); setMessage("");
     try {
       const result = await api<{ matches: Ticket[] }>("/api/tickets/check-duplicates", {
@@ -170,15 +209,18 @@ export default function CitizenIntake() {
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!photo) return setMessage("Add an issue photo before submitting your report.");
+    if (!location) return setMessage("Choose a location with GPS, search, or a map pin before submitting.");
+    if (!ward.trim()) return setMessage("Enter a neighborhood or locality for this report.");
     if (!checked) return setMessage("Check for nearby reports before submitting.");
     if (matches.length && !allowDuplicate) return setMessage("Upvote the existing report or choose to continue with a new ticket.");
     setBusy(true); setMessage("");
     try {
       const ticket = await api<Ticket>("/api/tickets", {
         method: "POST",
-        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: "Ward 14", latitude: location[0], longitude: location[1], photo_url: photo }),
+        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), latitude: location[0], longitude: location[1], photo_url: photo }),
       });
       setTrackingCode(ticket.tracking_code);
+      setNearbyTickets((current) => [ticket, ...current.filter((item) => item.id !== ticket.id)]);
       setSummary(""); setPhoto(null); setMatches([]); setChecked(false); setAllowDuplicate(false); setStep(3);
       setMessage("Your report is in. Keep this tracking ID to follow its progress.");
       if (cameraInput.current) cameraInput.current.value = "";
@@ -235,15 +277,19 @@ export default function CitizenIntake() {
     <section className="citizen-workspace relative isolate -mx-4 h-[100dvh] w-full overflow-hidden max-sm:mx-0 sm:mx-0 sm:h-[calc(100dvh-11rem)] sm:min-h-[590px] lg:grid lg:grid-cols-[minmax(350px,.84fr)_minmax(0,1.16fr)] lg:gap-5 lg:overflow-visible">
       <div className="absolute inset-0 overflow-hidden border-y border-slate-200 bg-slate-100 sm:rounded-3xl sm:border lg:relative lg:col-start-2 lg:row-start-1 lg:min-h-0">
         <MapView
+          tickets={nearbyTickets}
           location={location}
+          userLocation={userLocation}
           resizeKey={`${drawerOpen}-${drawerExpanded}`}
-          onPick={(point) => { setLocation(point); setChecked(false); setMatches([]); setAllowDuplicate(false); setMessage("Map pin updated."); }}
+          onPick={(point) => { onLocationChange(point); setChecked(false); setMatches([]); setAllowDuplicate(false); setMessage("Map pin updated. Locality is being refreshed."); }}
         />
       </div>
 
+      {location && !nearbyLoading && !nearbyError && nearbyTickets.length === 0 && <div className="pointer-events-none absolute left-1/2 top-[calc(env(safe-area-inset-top)+7.5rem)] z-[5] w-[min(90%,420px)] -translate-x-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">No issues reported in this area yet. Be the first to report.</div>}
+
       <div className="pointer-events-none absolute left-1/2 top-[calc(env(safe-area-inset-top)+4.65rem)] z-10 -translate-x-1/2 sm:top-4 sm:left-auto sm:right-4 sm:translate-x-0">
-        <span className="pointer-events-auto inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-full border border-white/80 bg-white/95 px-3 py-1.5 text-xs font-bold text-ink shadow-soft backdrop-blur">
-          <span className="h-2 w-2 rounded-full bg-emerald-600" /> Ward 14 · Community map
+        <span className="pointer-events-auto inline-flex min-h-9 max-w-[90vw] items-center gap-2 whitespace-nowrap rounded-full border border-white/80 bg-white/95 px-3 py-1.5 text-xs font-bold text-ink shadow-soft backdrop-blur">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-600" /> <span className="truncate">{locality || (location ? "Resolving locality…" : "Choose a location")} · Community map</span>
         </span>
       </div>
 
@@ -253,7 +299,7 @@ export default function CitizenIntake() {
         <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4 sm:p-5 lg:h-full lg:max-w-none lg:overflow-y-auto">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">Citizen report · Ward 14</p>
+              <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">Citizen report · {locality || "Choose a locality"}</p>
               <h2 className="mt-1 text-xl font-bold sm:text-2xl">What needs attention?</h2>
             </div>
             <div className="flex">
@@ -296,6 +342,10 @@ export default function CitizenIntake() {
             </div>}
 
             {step === 2 && <div className="space-y-3">
+              <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => { onSelect(point); setChecked(false); setMatches([]); }} />
+              <label className="block text-sm font-semibold">Neighborhood / locality
+                <input value={ward} onChange={(event) => setWard(event.target.value)} required maxLength={80} placeholder="Filled from the selected location" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
+              </label>
               <label className="block text-sm font-semibold">Issue category
                 <select value={category} onChange={(event) => { setCategory(event.target.value as Category); setChecked(false); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
                   {categories.map((item) => <option key={item} value={item}>{categoryLabel(item)}</option>)}
@@ -312,15 +362,14 @@ export default function CitizenIntake() {
               </div>
               <p className="text-[11px] text-slate-500">Voice text is editable above. If voice is unavailable, type your note.</p>
               <div className="flex items-center justify-between gap-2 rounded-xl bg-sand p-3">
-                <div><p className="text-sm font-bold">Pin the issue location</p><p className="mt-1 text-xs text-slate-600">Tap or drag the map pin; GPS is optional. Collapse this panel if you need more map space.</p></div>
-                <button type="button" onClick={useGps} className="tap-target shrink-0 rounded-xl border border-leaf px-3 text-xs font-bold text-leaf hover:bg-mint">◎ Use GPS</button>
+                <div><p className="text-sm font-bold">Pin the issue location</p><p className="mt-1 text-xs text-slate-600">Tap the map to place a pin, then drag it to the exact spot. GPS and search are also available above.</p></div>
               </div>
-              <p className="font-mono text-[11px] text-slate-600">{location[0].toFixed(5)}, {location[1].toFixed(5)}</p>
+              <p className="font-mono text-[11px] text-slate-600">{location ? `${location[0].toFixed(5)}, ${location[1].toFixed(5)}` : "No map pin selected"}</p>
               <button type="button" onClick={() => setStep(3)} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white">Continue to nearby check <span aria-hidden="true">→</span></button>
             </div>}
 
             {step === 3 && <div className="space-y-3">
-              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">Location: {location[0].toFixed(5)}, {location[1].toFixed(5)}</p></div>
+              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">{ward || locality || "Locality not set"}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p></div>
               <button type="button" onClick={findMatches} disabled={busy} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">{busy ? "Checking nearby…" : "Check reports within 50m"}</button>
               {busy && !checked && <div aria-label="Checking reports" className="animate-pulse space-y-2 rounded-2xl bg-sand p-4"><div className="h-3 w-2/3 rounded bg-slate-200" /><div className="h-3 w-full rounded bg-slate-200" /><div className="h-9 w-1/2 rounded bg-slate-200" /></div>}
               {matches.length > 0 && (() => {
