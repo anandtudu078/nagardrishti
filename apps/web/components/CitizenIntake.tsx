@@ -12,6 +12,7 @@ const categories: Category[] = ["pothole", "garbage", "streetlight", "water", "d
 type CitizenIntakeProps = {
   location: Coordinate | null;
   userLocation: Coordinate | null;
+  userAccuracy: number | null;
   locality: string;
   locationError: string;
   locating: boolean;
@@ -64,7 +65,7 @@ function voterKey(): string {
   return key;
 }
 
-export default function CitizenIntake({ location, userLocation, locality, locationError, locating, onLocate, onSelect, onLocationChange }: CitizenIntakeProps) {
+export default function CitizenIntake({ location, userLocation, userAccuracy, locality, locationError, locating, onLocate, onSelect, onLocationChange }: CitizenIntakeProps) {
   const [category, setCategory] = useState<Category>("pothole");
   const [summary, setSummary] = useState("");
   const [ward, setWard] = useState("");
@@ -74,6 +75,7 @@ export default function CitizenIntake({ location, userLocation, locality, locati
   const [nearbyLoading, setNearbyLoading] = useState(false);
   const [nearbyError, setNearbyError] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [checkedLocation, setCheckedLocation] = useState<Coordinate | null>(null);
   const [allowDuplicate, setAllowDuplicate] = useState(false);
   const [trackingCode, setTrackingCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,44 +84,74 @@ export default function CitizenIntake({ location, userLocation, locality, locati
   const [step, setStep] = useState(1);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const [mapCenter, setMapCenter] = useState<Coordinate | null>(location);
+  const [localityEdited, setLocalityEdited] = useState(false);
+  const activeLocation = useRef(location);
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!location) {
-      setWard("");
+    activeLocation.current = location;
+    setMapCenter(location);
+    setLocalityEdited(false);
+    setWard("");
+    setChecked(false);
+    setCheckedLocation(null);
+    setMatches([]);
+    setAllowDuplicate(false);
+  }, [location]);
+
+  useEffect(() => {
+    const center = mapCenter ?? location;
+    if (!location || !center) {
       setNearbyTickets([]);
       setNearbyLoading(false);
       setNearbyError(false);
       return;
     }
     const controller = new AbortController();
-    const search = new URLSearchParams({ lat: String(location[0]), lng: String(location[1]), radius_m: "5000" });
     setNearbyLoading(true);
     setNearbyError(false);
-    void api<Ticket[]>(`/api/tickets?${search}`, { signal: controller.signal })
-      .then(setNearbyTickets)
-      .catch((error: unknown) => {
-        if (error instanceof Error && error.name === "AbortError") return;
-        setNearbyError(true);
-        setMessage(error instanceof Error ? error.message : "Could not load nearby reports.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setNearbyLoading(false);
-      });
-    return () => controller.abort();
-  }, [location]);
+    const timeout = window.setTimeout(() => {
+      const search = new URLSearchParams({ lat: String(center[0]), lng: String(center[1]), radius_m: "5000" });
+      void api<Ticket[]>(`/api/tickets?${search}`, { signal: controller.signal })
+        .then((tickets) => {
+          if (!controller.signal.aborted) setNearbyTickets(tickets);
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+          setNearbyError(true);
+          setMessage(error instanceof Error ? error.message : "Could not load nearby reports.");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setNearbyLoading(false);
+        });
+    }, 350);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [location, mapCenter]);
 
   useEffect(() => {
-    if (!location) return;
-    if (locality === "Resolving locality…") {
-      setWard("");
-      return;
-    }
-    if (locality && locality !== "Resolving locality…") {
+    if (!location || localityEdited) return;
+    if (locality === "Resolving locality…") setWard("");
+    else if (locality) {
       setWard((locality === "Locality unavailable" ? `${location[0].toFixed(5)}, ${location[1].toFixed(5)}` : locality).slice(0, 80));
     }
-  }, [locality, location]);
+  }, [locality, location, localityEdited]);
+
+  function commitLocation(point: Coordinate, update: (location: Coordinate) => void) {
+    activeLocation.current = point;
+    update(point);
+    setMapCenter(point);
+    setLocalityEdited(false);
+    setWard("");
+    setChecked(false);
+    setCheckedLocation(null);
+    setMatches([]);
+    setAllowDuplicate(false);
+  }
 
   useEffect(() => {
     if (!message) return;
@@ -182,13 +214,15 @@ export default function CitizenIntake({ location, userLocation, locality, locati
   }
 
   async function findMatches() {
-    if (!location) return setMessage("Choose a location with GPS, search, or a map pin before checking nearby reports.");
+    const point = activeLocation.current;
+    if (!point) return setMessage("Choose a location with GPS, search, or a map pin before checking nearby reports.");
     setBusy(true); setMessage("");
     try {
       const result = await api<{ matches: Ticket[] }>("/api/tickets/check-duplicates", {
-        method: "POST", body: JSON.stringify({ latitude: location[0], longitude: location[1], category, radius_m: 50 }),
+        method: "POST", body: JSON.stringify({ latitude: point[0], longitude: point[1], category, radius_m: 50 }),
       });
-      setMatches(result.matches); setChecked(true); setAllowDuplicate(false);
+      if (activeLocation.current?.[0] !== point[0] || activeLocation.current?.[1] !== point[1]) return;
+      setMatches(result.matches); setChecked(true); setCheckedLocation(point); setAllowDuplicate(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not check nearby reports.");
     } finally { setBusy(false); }
@@ -208,20 +242,22 @@ export default function CitizenIntake({ location, userLocation, locality, locati
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const finalLocation = activeLocation.current;
     if (!photo) return setMessage("Add an issue photo before submitting your report.");
-    if (!location) return setMessage("Choose a location with GPS, search, or a map pin before submitting.");
+    if (!finalLocation) return setMessage("Choose a location with GPS, search, or a map pin before submitting.");
     if (!ward.trim()) return setMessage("Enter a neighborhood or locality for this report.");
     if (!checked) return setMessage("Check for nearby reports before submitting.");
+    if (!checkedLocation || checkedLocation[0] !== finalLocation[0] || checkedLocation[1] !== finalLocation[1]) return setMessage("The pin changed after the nearby check. Check again before submitting.");
     if (matches.length && !allowDuplicate) return setMessage("Upvote the existing report or choose to continue with a new ticket.");
     setBusy(true); setMessage("");
     try {
       const ticket = await api<Ticket>("/api/tickets", {
         method: "POST",
-        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), latitude: location[0], longitude: location[1], photo_url: photo }),
+        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), latitude: finalLocation[0], longitude: finalLocation[1], photo_url: photo }),
       });
       setTrackingCode(ticket.tracking_code);
       setNearbyTickets((current) => [ticket, ...current.filter((item) => item.id !== ticket.id)]);
-      setSummary(""); setPhoto(null); setMatches([]); setChecked(false); setAllowDuplicate(false); setStep(3);
+      setSummary(""); setPhoto(null); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setStep(3);
       setMessage("Your report is in. Keep this tracking ID to follow its progress.");
       if (cameraInput.current) cameraInput.current.value = "";
       if (galleryInput.current) galleryInput.current.value = "";
@@ -280,8 +316,10 @@ export default function CitizenIntake({ location, userLocation, locality, locati
           tickets={nearbyTickets}
           location={location}
           userLocation={userLocation}
+          userAccuracy={userAccuracy}
           resizeKey={`${drawerOpen}-${drawerExpanded}`}
-          onPick={(point) => { onLocationChange(point); setChecked(false); setMatches([]); setAllowDuplicate(false); setMessage("Map pin updated. Locality is being refreshed."); }}
+          onPick={(point) => { commitLocation(point, onLocationChange); setMessage("Map pin updated. Locality is being refreshed."); }}
+          onMapMove={setMapCenter}
         />
       </div>
 
@@ -342,12 +380,12 @@ export default function CitizenIntake({ location, userLocation, locality, locati
             </div>}
 
             {step === 2 && <div className="space-y-3">
-              <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => { onSelect(point); setChecked(false); setMatches([]); }} />
+              <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => commitLocation(point, onSelect)} />
               <label className="block text-sm font-semibold">Neighborhood / locality
-                <input value={ward} onChange={(event) => setWard(event.target.value)} required maxLength={80} placeholder="Filled from the selected location" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
+                <input value={ward} onChange={(event) => { setLocalityEdited(true); setWard(event.target.value); }} required maxLength={80} placeholder="Filled from the selected location" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
               </label>
               <label className="block text-sm font-semibold">Issue category
-                <select value={category} onChange={(event) => { setCategory(event.target.value as Category); setChecked(false); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                <select value={category} onChange={(event) => { setCategory(event.target.value as Category); setChecked(false); setCheckedLocation(null); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
                   {categories.map((item) => <option key={item} value={item}>{categoryLabel(item)}</option>)}
                 </select>
               </label>

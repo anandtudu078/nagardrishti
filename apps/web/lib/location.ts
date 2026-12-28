@@ -9,6 +9,14 @@ export type NominatimResult = {
 };
 
 const nominatim = "https://nominatim.openstreetmap.org";
+export const GEOCODE_DEBOUNCE_MS = 400;
+
+const reverseCache = new Map<string, string>();
+const searchCache = new Map<string, NominatimResult[]>();
+
+function ensureNotAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException("The request was aborted.", "AbortError");
+}
 
 export function localityLabel(address?: Record<string, string>, fallback = ""): string {
   if (!address) return fallback;
@@ -21,6 +29,9 @@ export function localityLabel(address?: Record<string, string>, fallback = ""): 
 }
 
 export async function reverseGeocode([latitude, longitude]: Coordinate, signal?: AbortSignal): Promise<string> {
+  ensureNotAborted(signal);
+  const cacheKey = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
+  if (reverseCache.has(cacheKey)) return reverseCache.get(cacheKey)!;
   const params = new URLSearchParams({
     format: "jsonv2",
     addressdetails: "1",
@@ -34,10 +45,16 @@ export async function reverseGeocode([latitude, longitude]: Coordinate, signal?:
   });
   if (!response.ok) throw new Error("Could not resolve this locality.");
   const result = await response.json() as NominatimResult;
-  return localityLabel(result.address, result.display_name);
+  ensureNotAborted(signal);
+  const label = localityLabel(result.address, result.display_name);
+  reverseCache.set(cacheKey, label);
+  return label;
 }
 
 export async function searchLocalities(query: string, signal?: AbortSignal): Promise<NominatimResult[]> {
+  ensureNotAborted(signal);
+  const cacheKey = query.trim().toLocaleLowerCase();
+  if (searchCache.has(cacheKey)) return searchCache.get(cacheKey)!;
   const params = new URLSearchParams({
     format: "jsonv2",
     addressdetails: "1",
@@ -50,5 +67,8 @@ export async function searchLocalities(query: string, signal?: AbortSignal): Pro
     signal,
   });
   if (!response.ok) throw new Error("Location search is temporarily unavailable.");
-  return await response.json() as NominatimResult[];
+  const results = await response.json() as NominatimResult[];
+  ensureNotAborted(signal);
+  searchCache.set(cacheKey, results);
+  return results;
 }

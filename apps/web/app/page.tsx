@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AdminDashboard from "@/components/AdminDashboard";
 import CitizenIntake from "@/components/CitizenIntake";
-import { reverseGeocode, type Coordinate } from "@/lib/location";
+import { GEOCODE_DEBOUNCE_MS, reverseGeocode, type Coordinate } from "@/lib/location";
 
 type View = "citizen" | "admin";
 
@@ -11,33 +11,40 @@ export default function Home() {
   const [view, setView] = useState<View>("citizen");
   const [location, setLocation] = useState<Coordinate | null>(null);
   const [userLocation, setUserLocation] = useState<Coordinate | null>(null);
+  const [userAccuracy, setUserAccuracy] = useState<number | null>(null);
   const [locality, setLocality] = useState("");
-  const [locationError, setLocationError] = useState("Could not determine your location yet.");
+  const [locationError, setLocationError] = useState("");
   const [locating, setLocating] = useState(false);
   const manualLocation = useRef(false);
+  const locationRequest = useRef(0);
 
   const locateMe = useCallback((explicit = true) => {
     if (explicit) manualLocation.current = false;
+    const requestId = ++locationRequest.current;
     if (!navigator.geolocation) {
-      setLocationError("This browser does not support location services.");
+      setLocationError("This browser does not support location services. Search for a place or tap the map to set a pin.");
       return;
     }
     setLocating(true);
     setLocationError("");
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (requestId !== locationRequest.current) return;
         const point: Coordinate = [position.coords.latitude, position.coords.longitude];
         setUserLocation(point);
+        setUserAccuracy(position.coords.accuracy);
         if (explicit || !manualLocation.current) setLocation(point);
+        if (explicit || !manualLocation.current) setLocality("Resolving locality…");
         setLocationError("");
         setLocating(false);
       },
       (error) => {
+        if (requestId !== locationRequest.current) return;
         const message = error.code === error.PERMISSION_DENIED
-          ? "Location permission was denied."
+          ? "Location permission was denied. Allow it in your browser settings and retry, or use manual search or a map pin."
           : error.code === error.TIMEOUT
-            ? "Location request timed out."
-            : "Your location is unavailable right now.";
+            ? "The location request timed out. Retry, search for a place, or tap the map to set a pin."
+            : "Your location is unavailable right now. Retry, search for a place, or tap the map to set a pin.";
         if (!manualLocation.current) setLocationError(message);
         setLocating(false);
       },
@@ -46,9 +53,12 @@ export default function Home() {
   }, []);
 
   const selectLocation = useCallback((point: Coordinate) => {
+    locationRequest.current += 1;
     manualLocation.current = true;
     setLocation(point);
+    setLocality("Resolving locality…");
     setLocationError("");
+    setLocating(false);
   }, []);
 
   useEffect(() => { locateMe(false); }, [locateMe]);
@@ -62,12 +72,14 @@ export default function Home() {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       void reverseGeocode(location, controller.signal)
-        .then(setLocality)
+        .then((label) => {
+          if (!controller.signal.aborted) setLocality(label);
+        })
         .catch((error: unknown) => {
-          if (error instanceof Error && error.name === "AbortError") return;
+          if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
           setLocality("Locality unavailable");
         });
-    }, 1000);
+    }, GEOCODE_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timeout);
       controller.abort();
@@ -102,8 +114,8 @@ export default function Home() {
           <span className="rounded-full border border-emerald-900/10 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600">Live community reports</span>
         </div>
         {view === "citizen"
-          ? <CitizenIntake location={location} userLocation={userLocation} {...locationControls} onLocationChange={selectLocation} />
-          : <AdminDashboard location={location} userLocation={userLocation} {...locationControls} onLocationChange={selectLocation} />}
+          ? <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />
+          : <AdminDashboard location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />}
       </div>
       <footer className={`border-t border-emerald-950/10 bg-white py-5 text-center text-xs text-slate-500 ${view === "citizen" ? "max-sm:hidden" : ""}`}>Built for communities who care about the place they call home.</footer>
     </main>

@@ -11,6 +11,7 @@ const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, load
 type AdminDashboardProps = {
   location: Coordinate | null;
   userLocation: Coordinate | null;
+  userAccuracy: number | null;
   locality: string;
   locationError: string;
   locating: boolean;
@@ -58,8 +59,9 @@ async function imageDataUrl(file: File): Promise<string> {
   });
 }
 
-export default function AdminDashboard({ location, userLocation, locality, locationError, locating, onLocate, onSelect }: AdminDashboardProps) {
+export default function AdminDashboard({ location, userLocation, userAccuracy, locality, locationError, locating, onLocate, onSelect }: AdminDashboardProps) {
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [mapCenter, setMapCenter] = useState<Coordinate | null>(location);
   const [ward, setWard] = useState("all");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -72,34 +74,51 @@ export default function AdminDashboard({ location, userLocation, locality, locat
   const [proofPhoto, setProofPhoto] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState(false);
   const proofInput = useRef<HTMLInputElement>(null);
+  const loadController = useRef<AbortController | null>(null);
+
+  useEffect(() => { setMapCenter(location); }, [location]);
 
   const refresh = useCallback(async () => {
-    if (!location) {
+    const center = mapCenter ?? location;
+    loadController.current?.abort();
+    if (!center) {
       setTickets([]);
       setSelectedId(null);
       setTicketsError(false);
       setLoading(false);
       return;
     }
+    const controller = new AbortController();
+    loadController.current = controller;
     setLoading(true);
     setTicketsError(false);
     try {
       const search = new URLSearchParams();
-      search.set("lat", String(location[0]));
-      search.set("lng", String(location[1]));
+      search.set("lat", String(center[0]));
+      search.set("lng", String(center[1]));
       search.set("radius_m", "10000");
       if (ward !== "all") search.set("ward", ward);
-      const rows = await api<Ticket[]>(`/api/tickets?${search}`);
+      const rows = await api<Ticket[]>(`/api/tickets?${search}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setTickets(rows);
       setSelectedId((current) => current && rows.some((ticket) => ticket.id === current) ? current : rows[0]?.id ?? null);
     } catch (error) {
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
       setTicketsError(true);
       setNotice(error instanceof Error ? error.message : "Could not load the dashboard.");
     }
-    finally { setLoading(false); }
-  }, [ward, location]);
+    finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [ward, location, mapCenter]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => void refresh(), 350);
+    return () => {
+      window.clearTimeout(timeout);
+      loadController.current?.abort();
+    };
+  }, [refresh]);
 
   useEffect(() => {
     if (!notice) return;
@@ -168,7 +187,7 @@ export default function AdminDashboard({ location, userLocation, locality, locat
     <div className="space-y-5">
       <section aria-label="Active map location" className="rounded-2xl border border-white bg-white p-3 shadow-soft sm:p-4">
         <div className="mb-2"><h2 className="text-sm font-bold">Nearby area</h2><p className="text-xs text-slate-600">{locality || (location ? "Resolving locality…" : "Set a location to load reports nearby.")}</p></div>
-        <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={onSelect} />
+        <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => { setMapCenter(point); onSelect(point); }} />
       </section>
 
       <section aria-label="Ticket summary" className="grid grid-cols-2 gap-2 bg-sand/95 sm:gap-3 lg:sticky lg:top-0 lg:z-30 lg:grid-cols-4 lg:py-2 lg:backdrop-blur">
@@ -193,7 +212,8 @@ export default function AdminDashboard({ location, userLocation, locality, locat
             </div>
           </div>
           <div className="relative h-[48dvh] min-h-[320px] sm:h-[460px] xl:h-[min(68dvh,720px)]">
-            {loading ? <div aria-label="Loading map" className="h-full animate-pulse bg-slate-100" /> : <MapView tickets={visibleTickets} location={location} userLocation={userLocation} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} />}
+            <MapView tickets={visibleTickets} location={location} userLocation={userLocation} userAccuracy={userAccuracy} onMapMove={setMapCenter} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} />
+            {loading && <div aria-label="Refreshing reports" className="pointer-events-none absolute inset-0 z-10 animate-pulse bg-white/30" />}
             {!loading && !ticketsError && !tickets.length && <p className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[min(90%,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">{location ? "No issues reported in this area yet. Be the first to report." : "Choose a location to see nearby issues."}</p>}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 px-3 py-3 text-xs text-slate-700 sm:px-4"><span>🟡 Pending</span><span>🔵 In Progress</span><span>🔴 Escalated</span><span>🟢 Resolved &amp; Verified</span><span className="ml-auto">{visibleTickets.length} visible</span></div>

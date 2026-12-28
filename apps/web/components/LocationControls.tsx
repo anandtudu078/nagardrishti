@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { localityLabel, searchLocalities, type Coordinate, type NominatimResult } from "@/lib/location";
+import { useEffect, useState } from "react";
+import { GEOCODE_DEBOUNCE_MS, localityLabel, searchLocalities, type Coordinate, type NominatimResult } from "@/lib/location";
 
 type LocationControlsProps = {
   locality: string;
@@ -16,31 +16,45 @@ export default function LocationControls({ locality, locationError, locating, on
   const [results, setResults] = useState<NominatimResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
+  const [searchRevision, setSearchRevision] = useState(0);
 
-  async function search(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  useEffect(() => {
     const value = query.trim();
-    if (!value) return;
+    if (value.length < 3) {
+      setResults([]);
+      setSearching(false);
+      setSearchError("");
+      return;
+    }
+    const controller = new AbortController();
     setSearching(true);
     setSearchError("");
-    setResults([]);
-    try {
-      const places = await searchLocalities(value);
-      setResults(places);
-      if (!places.length) setSearchError("No matching places found. Try a nearby town or neighborhood.");
-    } catch (error) {
-      setSearchError(error instanceof Error ? error.message : "Location search is temporarily unavailable.");
-    } finally {
-      setSearching(false);
-    }
-  }
+    const timeout = window.setTimeout(() => {
+      void searchLocalities(value, controller.signal)
+        .then((places) => {
+          if (controller.signal.aborted) return;
+          setResults(places);
+          if (!places.length) setSearchError("No matching places found. Try a nearby town or neighborhood.");
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+          setSearchError(error instanceof Error ? error.message : "Location search is temporarily unavailable.");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
+    }, GEOCODE_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [query, searchRevision]);
 
   function choose(place: NominatimResult) {
     const latitude = Number(place.lat);
     const longitude = Number(place.lon);
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
     onSelect([latitude, longitude]);
-    setQuery(localityLabel(place.address, place.display_name));
     setResults([]);
     setSearchError("");
   }
@@ -53,12 +67,13 @@ export default function LocationControls({ locality, locationError, locating, on
           {locating ? "Locating…" : "◎ Locate Me"}
         </button>
       </div>
-      <form onSubmit={(event) => void search(event)} className="flex gap-2">
+      <form onSubmit={(event) => { event.preventDefault(); setSearchRevision((revision) => revision + 1); }} className="flex gap-2">
         <label className="sr-only" htmlFor="location-search">Search a city or neighborhood</label>
-        <input id="location-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search a city or neighborhood" className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-leaf" />
-        <button type="submit" disabled={searching || !query.trim()} className="tap-target rounded-xl bg-ink px-3 text-xs font-bold text-white">{searching ? "Searching…" : "Search"}</button>
+        <input id="location-search" value={query} onChange={(event) => { setQuery(event.target.value); setResults([]); }} placeholder="Search a city or neighborhood" className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-leaf" />
+        <button type="submit" disabled={!query.trim()} className="tap-target rounded-xl bg-ink px-3 text-xs font-bold text-white">{searching ? "Searching…" : "Search"}</button>
       </form>
-      {locationError && <p role="status" className="text-xs font-medium text-rose-800">{locationError} Use Locate Me to retry, search for a place, or tap the map to set the pin.</p>}
+      {locationError && <div role="status" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-950"><p className="font-bold">Location needs attention</p><p className="mt-1">{locationError}</p><p className="mt-1">Retry with Locate Me, search for a place above, or tap the map to drop a pin manually.</p></div>}
+      {!locationError && locality === "Location not set" && !locating && <p role="status" className="rounded-xl bg-sand p-3 text-xs font-medium text-slate-700">Allow location access with Locate Me, or search above / tap the map to choose a location manually.</p>}
       {searchError && <p role="status" className="text-xs font-medium text-rose-800">{searchError}</p>}
       {!!results.length && <ul aria-label="Location search results" className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1">
         {results.map((place) => <li key={place.place_id}>
