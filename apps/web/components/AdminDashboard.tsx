@@ -1,0 +1,214 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, categoryLabel, statusLabel, type Ticket, type TicketStatus } from "@/lib/api";
+
+const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-full min-h-[400px] animate-pulse bg-slate-100" /> });
+type QuickFilter = "all" | "road" | "waste" | "water" | "streetlight" | "escalated";
+const quickFilters: Array<{ key: QuickFilter; label: string }> = [
+  { key: "all", label: "All" },
+  { key: "road", label: "Road" },
+  { key: "waste", label: "Waste" },
+  { key: "water", label: "Water" },
+  { key: "streetlight", label: "Streetlight" },
+  { key: "escalated", label: "Escalated" },
+];
+
+function StatusBadge({ status }: { status: TicketStatus }) {
+  const styles: Record<TicketStatus, string> = {
+    pending: "border-amber-700 bg-amber-50 text-amber-950",
+    in_progress: "border-blue-700 bg-blue-50 text-blue-950",
+    escalated: "border-rose-700 bg-rose-50 text-rose-950",
+    resolved: "border-emerald-800 bg-emerald-50 text-emerald-950",
+  };
+  const labels: Record<TicketStatus, string> = {
+    pending: "◷ Pending",
+    in_progress: "↻ In Progress",
+    escalated: "↑ Escalated",
+    resolved: "✓ Resolved & Verified",
+  };
+  return <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-bold ${styles[status]}`}>{labels[status]}</span>;
+}
+
+function daysOpen(createdAt: string): number {
+  return Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 86_400_000));
+}
+
+async function imageDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read proof photo."));
+    reader.readAsDataURL(file);
+  });
+}
+
+export default function AdminDashboard() {
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [ward, setWard] = useState("all");
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState("");
+  const [escalationPacket, setEscalationPacket] = useState<{ generated_at: string; count: number; tickets: Ticket[] } | null>(null);
+  const [resolutionOpen, setResolutionOpen] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<string | null>(null);
+  const [savingStatus, setSavingStatus] = useState(false);
+  const proofInput = useRef<HTMLInputElement>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const search = new URLSearchParams();
+      if (ward !== "all") search.set("ward", ward);
+      const rows = await api<Ticket[]>(`/api/tickets${search.size ? `?${search}` : ""}`);
+      setTickets(rows);
+      setSelectedId((current) => current && rows.some((ticket) => ticket.id === current) ? current : rows[0]?.id ?? null);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load the dashboard."); }
+    finally { setLoading(false); }
+  }, [ward]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(""), 4500);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+
+  const wards = useMemo(() => Array.from(new Set(tickets.map((ticket) => ticket.ward))).sort(), [tickets]);
+  const visibleTickets = useMemo(() => tickets.filter((ticket) => {
+    if (quickFilter === "all") return true;
+    if (quickFilter === "road") return ticket.category === "pothole";
+    if (quickFilter === "waste") return ticket.category === "garbage";
+    if (quickFilter === "water") return ticket.category === "water";
+    if (quickFilter === "streetlight") return ticket.category === "streetlight";
+    return ticket.status === "escalated" || (ticket.status === "pending" && daysOpen(ticket.created_at) > 7);
+  }), [tickets, quickFilter]);
+  const counts = useMemo(() => ({
+    total: visibleTickets.length,
+    open: visibleTickets.filter((ticket) => ticket.status !== "resolved").length,
+    escalated: visibleTickets.filter((ticket) => ticket.status === "escalated" || (ticket.status === "pending" && daysOpen(ticket.created_at) > 7)).length,
+    resolved: visibleTickets.filter((ticket) => ticket.status === "resolved").length,
+  }), [visibleTickets]);
+  const selected = tickets.find((ticket) => ticket.id === selectedId) ?? null;
+  const overdue = tickets.filter((ticket) => ticket.status !== "resolved" && daysOpen(ticket.created_at) > 7);
+
+  async function runEscalations() {
+    try {
+      const packet = await api<{ generated_at: string; count: number; tickets: Ticket[] }>("/api/escalations/run", { method: "POST" });
+      setEscalationPacket(packet); setNotice(`Escalation packet generated with ${packet.count} overdue report${packet.count === 1 ? "" : "s"}.`);
+      await refresh();
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not generate escalation packet."); }
+  }
+
+  async function changeStatus(status: TicketStatus) {
+    if (!selected) return;
+    if (status === "resolved") { setResolutionOpen(true); setProofPhoto(null); return; }
+    await persistStatus(status);
+  }
+
+  async function persistStatus(status: TicketStatus, resolutionPhoto?: string) {
+    if (!selected) return;
+    setSavingStatus(true);
+    try {
+      await api<Ticket>(`/api/tickets/${selected.id}/status`, {
+        method: "PATCH", body: JSON.stringify({ status, ...(resolutionPhoto ? { resolution_photo_url: resolutionPhoto } : {}) }),
+      });
+      setResolutionOpen(false); setProofPhoto(null); setNotice(`${selected.tracking_code} updated to ${statusLabel(status)}.`); await refresh();
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not update ticket status."); }
+    finally { setSavingStatus(false); }
+  }
+
+  async function saveResolution() {
+    if (!proofPhoto) return setNotice("Select a proof photo before resolving this ticket.");
+    await persistStatus("resolved", proofPhoto);
+  }
+
+  async function chooseProof(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return setNotice("Choose an image as proof of resolution.");
+    if (file.size > 1_400_000) return setNotice("Choose a photo under 1.4 MB for this demo.");
+    try { setProofPhoto(await imageDataUrl(file)); setNotice(""); }
+    catch (error) { setNotice(error instanceof Error ? error.message : "Could not load proof photo."); }
+  }
+
+  return (
+    <div className="space-y-5">
+      <section aria-label="Ticket summary" className="grid grid-cols-2 gap-2 bg-sand/95 sm:gap-3 lg:sticky lg:top-0 lg:z-30 lg:grid-cols-4 lg:py-2 lg:backdrop-blur">
+        {[
+          { label: "Reports in view", value: counts.total, color: "text-ink", icon: "◉" },
+          { label: "Open reports", value: counts.open, color: "text-amber-700", icon: "◷" },
+          { label: "Escalation watch", value: counts.escalated, color: "text-rose-700", icon: "↑" },
+          { label: "Resolved", value: counts.resolved, color: "text-leaf", icon: "✓" },
+        ].map((item) => <article key={item.label} className="rounded-2xl border border-white bg-white p-3 shadow-soft sm:p-5"><div className="flex items-center justify-between gap-1 text-xs text-slate-600 sm:text-sm"><span>{item.label}</span><span aria-hidden="true">{item.icon}</span></div><p className={`mt-1 text-2xl font-bold sm:mt-2 sm:text-3xl ${item.color}`}>{item.value}</p></article>)}
+      </section>
+
+      <section className="grid min-w-0 gap-5 xl:grid-cols-[minmax(320px,.75fr)_minmax(0,1.45fr)]">
+        <div className="overflow-hidden rounded-3xl border border-white bg-white shadow-soft xl:col-start-2 xl:row-start-1">
+          <div className="border-b border-slate-100 p-3 sm:p-5">
+            <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Ward issue map</h2><p className="text-xs text-slate-600">Color and labels show each ticket status.</p></div>
+              <select aria-label="Filter by ward" value={ward} onChange={(event) => setWard(event.target.value)} className="tap-target max-w-36 rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold sm:max-w-none"><option value="all">All wards</option>{wards.map((item) => <option key={item}>{item}</option>)}</select>
+            </div>
+            <div role="group" aria-label="Filter tickets" className="mt-3 -mx-1 overflow-x-auto overscroll-x-contain px-1 pb-1">
+              <div className="flex w-max min-w-full gap-2">
+                {quickFilters.map((filter) => <button key={filter.key} type="button" aria-pressed={quickFilter === filter.key} onClick={() => setQuickFilter(filter.key)} className={`tap-target shrink-0 rounded-full border px-4 text-sm font-bold ${quickFilter === filter.key ? "border-leaf bg-leaf text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-sand"}`}>{filter.label}</button>)}
+              </div>
+            </div>
+          </div>
+          <div className="h-[48dvh] min-h-[320px] sm:h-[460px] xl:h-[min(68dvh,720px)]">
+            {loading ? <div aria-label="Loading map" className="h-full animate-pulse bg-slate-100" /> : <MapView tickets={visibleTickets} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} />}
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 px-3 py-3 text-xs text-slate-700 sm:px-4"><span>🟡 Pending</span><span>🔵 In Progress</span><span>🔴 Escalated</span><span>🟢 Resolved &amp; Verified</span><span className="ml-auto">{visibleTickets.length} visible</span></div>
+        </div>
+
+        <aside className="space-y-5 xl:col-start-1 xl:row-start-1">
+          <div className="rounded-3xl border border-white bg-white p-5 shadow-soft">
+            <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-rose-800">7-day action</p><h2 className="mt-1 text-lg font-bold">Escalation watch</h2></div><span className="rounded-full border border-rose-700 bg-rose-50 px-3 py-1 text-xs font-bold text-rose-900">{overdue.length} overdue</span></div>
+            <p className="mt-2 text-sm text-slate-600">Pending reports older than seven days are ready for a follow-up packet.</p>
+            <button onClick={() => void runEscalations()} className="tap-target mt-4 w-full rounded-xl bg-ink px-4 text-sm font-bold text-white hover:bg-leaf">Generate escalation packet</button>
+            {escalationPacket && <div className="mt-3 rounded-xl bg-sand p-3 text-xs"><p className="font-bold">Packet created · {escalationPacket.count} reports</p><p className="mt-1 text-slate-500">{new Date(escalationPacket.generated_at).toLocaleString()}</p>{escalationPacket.tickets.slice(0, 3).map((ticket) => <p key={ticket.id} className="mt-1">{ticket.tracking_code} · {ticket.summary}</p>)}</div>}
+            <div className="mt-4 max-h-48 space-y-2 overflow-auto">
+              {overdue.length ? overdue.map((ticket) => <button key={ticket.id} onClick={() => { setSelectedId(ticket.id); setDetailOpen(true); }} className="w-full rounded-xl border border-rose-200 bg-rose-50/60 p-3 text-left hover:bg-rose-50"><span className="flex justify-between gap-2 text-xs font-bold"><span>{ticket.tracking_code}</span><span className="text-rose-900">{daysOpen(ticket.created_at)} days</span></span><span className="mt-1 block text-sm">{ticket.summary}</span></button>) : <p className="rounded-xl bg-mint p-3 text-sm font-semibold text-emerald-950">No open report is beyond seven days.</p>}
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-white bg-white p-5 shadow-soft">
+            <div className="flex items-center justify-between gap-2"><div><h2 className="text-lg font-bold">Ticket inspection</h2><p className="text-xs text-slate-600">Select a report to review details.</p></div><button onClick={() => void refresh()} className="tap-target rounded-lg border border-slate-300 px-3 text-xs font-semibold">Refresh</button></div>
+            <div className="mt-4 max-h-52 space-y-2 overflow-auto">
+              {visibleTickets.map((ticket) => <button key={ticket.id} onClick={() => { setSelectedId(ticket.id); setDetailOpen(true); }} className={`w-full rounded-xl border p-3 text-left ${selectedId === ticket.id ? "border-leaf bg-mint/60" : "border-slate-200 hover:bg-sand"}`}><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-bold text-leaf">{ticket.tracking_code}</span><span className="text-xs font-semibold text-slate-700">▲ {ticket.upvote_count}</span></div><p className="mt-1 line-clamp-2 text-sm">{ticket.summary}</p><div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] text-slate-700">{categoryLabel(ticket.category)} · {ticket.ward}</span><StatusBadge status={ticket.status} /></div></button>)}
+              {!visibleTickets.length && !loading && <p className="rounded-xl bg-sand p-3 text-sm text-slate-700">No tickets match this filter.</p>}
+              {loading && <div aria-label="Loading tickets" className="animate-pulse space-y-2 p-2"><div className="h-16 rounded-xl bg-slate-100" /><div className="h-16 rounded-xl bg-slate-100" /></div>}
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      {notice && <p role="status" aria-live="polite" className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-[1200] mx-auto max-w-lg rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-ink shadow-xl">{notice}</p>}
+
+      {detailOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="ticket-detail-title" className="fixed inset-0 z-[800] flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4">
+        <div className="safe-bottom max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:max-h-[85dvh] sm:max-w-xl sm:rounded-3xl sm:p-6">
+          <div className="flex items-start justify-between gap-3"><div><p className="font-mono text-xs font-bold text-leaf">{selected.tracking_code}</p><h2 id="ticket-detail-title" className="mt-1 text-lg font-bold">{selected.summary}</h2></div><button type="button" onClick={() => setDetailOpen(false)} aria-label="Close ticket details" className="tap-target -mr-2 -mt-2 grid place-items-center rounded-xl text-2xl text-slate-600">×</button></div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-700">{categoryLabel(selected.category)} · {selected.ward} · {daysOpen(selected.created_at)} days old · {selected.upvote_count} upvotes</p><StatusBadge status={selected.status} /></div>
+          <img src={selected.photo_url} alt="Reported civic issue" className="mt-4 max-h-64 w-full rounded-xl bg-sand object-contain" />
+          {selected.resolution_photo_url && <div className="mt-3"><p className="mb-1 text-xs font-bold text-emerald-950">Resolution proof</p><img src={selected.resolution_photo_url} alt="Proof that the issue was resolved" className="max-h-64 w-full rounded-xl object-contain" /></div>}
+          <label className="mt-4 block text-sm font-semibold">Update status
+            <select value={selected.status} onChange={(event) => void changeStatus(event.target.value as TicketStatus)} disabled={savingStatus} className="tap-target mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"><option value="pending">Pending</option><option value="in_progress">In Progress</option><option value="escalated">Escalated</option><option value="resolved">Resolved (proof photo required)</option></select>
+          </label>
+        </div>
+      </div>}
+
+      {resolutionOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="proof-title" className="fixed inset-0 z-[1000] grid place-items-end bg-ink/60 p-0 sm:place-items-center sm:p-4">
+        <div className="safe-bottom max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:max-w-lg sm:rounded-3xl sm:p-7">
+          <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Close the loop</p><h2 id="proof-title" className="mt-1 text-xl font-bold">Add resolution proof</h2><p className="mt-1 text-sm text-slate-600">A photo of the completed repair is required to mark this report resolved.</p></div><button type="button" onClick={() => setResolutionOpen(false)} aria-label="Close" className="tap-target -mr-2 -mt-2 rounded-lg text-2xl">×</button></div>
+          <p className="mt-4 rounded-xl bg-sand p-3 text-sm"><strong>{selected.tracking_code}</strong> · {selected.summary}</p>
+          <input ref={proofInput} type="file" accept="image/*" capture="environment" onChange={(event) => void chooseProof(event.target.files?.[0])} className="mt-4 block w-full rounded-xl border border-dashed border-slate-300 p-3 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-mint file:px-3 file:py-2 file:font-semibold file:text-leaf" />
+          {proofPhoto && <img src={proofPhoto} alt="Selected resolution proof" className="mt-3 max-h-56 w-full rounded-xl object-cover" />}
+          <div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={() => setResolutionOpen(false)} className="tap-target rounded-xl border border-slate-300 text-sm font-semibold">Cancel</button><button type="button" onClick={() => void saveResolution()} disabled={!proofPhoto || savingStatus} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">{savingStatus ? "Saving…" : "Resolve with proof"}</button></div>
+        </div>
+      </div>}
+    </div>
+  );
+}

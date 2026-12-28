@@ -1,0 +1,348 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useEffect, useRef, useState } from "react";
+import { api, categoryLabel, type Category, type Ticket } from "@/lib/api";
+
+const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-[300px] animate-pulse rounded-2xl bg-slate-100" /> });
+const patna: [number, number] = [25.6093, 85.1376];
+const categories: Category[] = ["pothole", "garbage", "streetlight", "water", "drainage", "other"];
+
+type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  onresult: ((event: SpeechResult) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+};
+type WindowWithSpeech = Window & {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+};
+
+async function photoDataUrl(file: File): Promise<string> {
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read the selected photo."));
+    reader.readAsDataURL(file);
+  });
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(new Error("Please choose a valid image."));
+    element.src = source;
+  });
+  const scale = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.76);
+}
+
+function voterKey(): string {
+  let key = localStorage.getItem("nagardrishti-voter-key");
+  if (!key) {
+    key = crypto.randomUUID();
+    localStorage.setItem("nagardrishti-voter-key", key);
+  }
+  return key;
+}
+
+export default function CitizenIntake() {
+  const [category, setCategory] = useState<Category>("pothole");
+  const [summary, setSummary] = useState("");
+  const [location, setLocation] = useState<[number, number]>(patna);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [matches, setMatches] = useState<Ticket[]>([]);
+  const [checked, setChecked] = useState(false);
+  const [allowDuplicate, setAllowDuplicate] = useState(false);
+  const [trackingCode, setTrackingCode] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [step, setStep] = useState(1);
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const galleryInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!message) return;
+    const timeout = window.setTimeout(() => setMessage(""), 4200);
+    return () => window.clearTimeout(timeout);
+  }, [message]);
+
+  async function pickPhoto(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return setMessage("Choose an image file for the issue photo.");
+    try {
+      setPhoto(await photoDataUrl(file));
+      setStep(2);
+      setChecked(false);
+      setMessage("");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not load photo.");
+    }
+  }
+
+  async function classifyPhoto() {
+    if (!photo) return;
+    setBusy(true);
+    try {
+      const result = await api<{ category: Category; summary: string }>("/api/ai/classify", {
+        method: "POST", body: JSON.stringify({ photo_url: photo, description: summary }),
+      });
+      setCategory(result.category);
+      if (!summary.trim()) setSummary(result.summary);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Photo tagging is unavailable.");
+    } finally { setBusy(false); }
+  }
+
+  function recordVoice() {
+    const speechWindow = window as WindowWithSpeech;
+    const Recognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+    if (!Recognition) {
+      setMessage("Voice notes are not supported by this browser. You can type your report instead.");
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = "en-IN";
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results).map((result) => result[0].transcript).join(" ");
+      setSummary((current) => current ? `${current} ${transcript}` : transcript);
+      setVoiceActive(false);
+    };
+    recognition.onerror = () => { setVoiceActive(false); setMessage("Microphone permission was denied or voice input failed."); };
+    recognition.onend = () => setVoiceActive(false);
+    try {
+      setVoiceActive(true);
+      recognition.start();
+      setMessage("Listening… speak clearly near your microphone.");
+    } catch {
+      setVoiceActive(false);
+      setMessage("Microphone permission was denied or voice input failed. You can type your note instead.");
+    }
+  }
+
+  function useGps() {
+    if (!navigator.geolocation) return setMessage("GPS is unavailable. Tap or drag the map pin to set a location.");
+    setMessage("Getting your location…");
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocation([position.coords.latitude, position.coords.longitude]);
+        setChecked(false); setMatches([]); setAllowDuplicate(false); setMessage("Location pinned.");
+      },
+      () => setMessage("Location permission was denied. Tap or drag the map pin to set a location."),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  }
+
+  async function findMatches() {
+    setBusy(true); setMessage("");
+    try {
+      const result = await api<{ matches: Ticket[] }>("/api/tickets/check-duplicates", {
+        method: "POST", body: JSON.stringify({ latitude: location[0], longitude: location[1], category, radius_m: 50 }),
+      });
+      setMatches(result.matches); setChecked(true); setAllowDuplicate(false);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not check nearby reports.");
+    } finally { setBusy(false); }
+  }
+
+  async function upvote(ticketId: string) {
+    setBusy(true);
+    try {
+      const updated = await api<Ticket>(`/api/tickets/${ticketId}/upvote`, {
+        method: "POST", body: JSON.stringify({ voter_key: voterKey() }),
+      });
+      setMatches((current) => current.map((ticket) => ticket.id === updated.id ? updated : ticket));
+      setMessage("Thanks — your support was added to the existing report.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not upvote this report."); }
+    finally { setBusy(false); }
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!photo) return setMessage("Add an issue photo before submitting your report.");
+    if (!checked) return setMessage("Check for nearby reports before submitting.");
+    if (matches.length && !allowDuplicate) return setMessage("Upvote the existing report or choose to continue with a new ticket.");
+    setBusy(true); setMessage("");
+    try {
+      const ticket = await api<Ticket>("/api/tickets", {
+        method: "POST",
+        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: "Ward 14", latitude: location[0], longitude: location[1], photo_url: photo }),
+      });
+      setTrackingCode(ticket.tracking_code);
+      setSummary(""); setPhoto(null); setMatches([]); setChecked(false); setAllowDuplicate(false); setStep(3);
+      setMessage("Your report is in. Keep this tracking ID to follow its progress.");
+      if (cameraInput.current) cameraInput.current.value = "";
+      if (galleryInput.current) galleryInput.current.value = "";
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not submit your report."); }
+    finally { setBusy(false); }
+  }
+
+  async function exportCard() {
+    if (!trackingCode) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200; canvas.height = 630;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "#e9f4ed"; context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#28664c"; context.fillRect(0, 0, 18, canvas.height);
+    context.fillStyle = "#12231e"; context.font = "700 58px Arial"; context.fillText("NagarDrishti", 80, 135);
+    context.fillStyle = "#53665c"; context.font = "32px Arial"; context.fillText("A neighborhood issue has been reported", 80, 220);
+    context.fillStyle = "#28664c"; context.font = "700 48px Arial"; context.fillText(trackingCode, 80, 330);
+    context.fillStyle = "#53665c"; context.font = "28px Arial"; context.fillText("See it. Report it. Solve it together.", 80, 410);
+    context.fillStyle = "#f1ac45"; context.beginPath(); context.arc(1040, 470, 72, 0, Math.PI * 2); context.fill();
+    context.fillStyle = "#12231e"; context.font = "700 70px Arial"; context.fillText("✓", 1017, 495);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${trackingCode}-share.png`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        setMessage("Share card downloaded and copied to your clipboard.");
+      } else {
+        setMessage("Share card downloaded. Your browser can also share the tracking link.");
+      }
+    } catch {
+      setMessage("Share card downloaded. Clipboard access is unavailable in this browser.");
+    }
+  }
+
+  async function shareReport() {
+    if (!trackingCode) return;
+    const content = { title: "NagarDrishti civic report", text: `I reported a local issue. Tracking ID: ${trackingCode}`, url: window.location.origin };
+    if (navigator.share) {
+      try { await navigator.share(content); } catch { /* User cancelled the native share sheet. */ }
+    } else {
+      await navigator.clipboard.writeText(`${content.text} ${content.url}`);
+      setMessage("Report details copied so you can share them.");
+    }
+  }
+
+  return (
+    <section className="citizen-workspace relative isolate -mx-4 h-[100dvh] w-full overflow-hidden max-sm:mx-0 sm:mx-0 sm:h-[calc(100dvh-11rem)] sm:min-h-[590px] lg:grid lg:grid-cols-[minmax(350px,.84fr)_minmax(0,1.16fr)] lg:gap-5 lg:overflow-visible">
+      <div className="absolute inset-0 overflow-hidden border-y border-slate-200 bg-slate-100 sm:rounded-3xl sm:border lg:relative lg:col-start-2 lg:row-start-1 lg:min-h-0">
+        <MapView
+          location={location}
+          resizeKey={`${drawerOpen}-${drawerExpanded}`}
+          onPick={(point) => { setLocation(point); setChecked(false); setMatches([]); setAllowDuplicate(false); setMessage("Map pin updated."); }}
+        />
+      </div>
+
+      <div className="pointer-events-none absolute left-1/2 top-[calc(env(safe-area-inset-top)+4.65rem)] z-10 -translate-x-1/2 sm:top-4 sm:left-auto sm:right-4 sm:translate-x-0">
+        <span className="pointer-events-auto inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-full border border-white/80 bg-white/95 px-3 py-1.5 text-xs font-bold text-ink shadow-soft backdrop-blur">
+          <span className="h-2 w-2 rounded-full bg-emerald-600" /> Ward 14 · Community map
+        </span>
+      </div>
+
+      {!drawerOpen && <button type="button" onClick={() => setDrawerOpen(true)} className="tap-target absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 rounded-full bg-leaf px-5 font-bold text-white shadow-xl sm:bottom-5">Open report intake</button>}
+
+      {drawerOpen && <div className={`absolute inset-x-0 bottom-0 z-20 overflow-y-auto rounded-t-[1.75rem] border border-white bg-white shadow-2xl safe-bottom ${drawerExpanded ? "max-h-[78dvh]" : "max-h-[48dvh]"} sm:inset-y-3 sm:left-3 sm:right-auto sm:max-h-none sm:w-[min(430px,calc(100%-1.5rem))] sm:rounded-3xl sm:border-slate-200 sm:shadow-soft lg:relative lg:inset-auto lg:col-start-1 lg:row-start-1 lg:w-auto lg:min-h-0 lg:overflow-hidden`}>
+        <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4 sm:p-5 lg:h-full lg:max-w-none lg:overflow-y-auto">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">Citizen report · Ward 14</p>
+              <h2 className="mt-1 text-xl font-bold sm:text-2xl">What needs attention?</h2>
+            </div>
+            <div className="flex">
+              <button type="button" onClick={() => setDrawerExpanded((expanded) => !expanded)} aria-label={drawerExpanded ? "Shrink intake sheet" : "Expand intake sheet"} aria-expanded={drawerExpanded} className="tap-target -mr-1 -mt-1 grid place-items-center rounded-xl text-xl text-slate-600 hover:bg-sand sm:hidden">{drawerExpanded ? "⌄" : "⌃"}</button>
+              <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Collapse intake drawer" className="tap-target -mr-1 -mt-1 grid place-items-center rounded-xl text-xl text-slate-600 hover:bg-sand lg:hidden">⌄</button>
+            </div>
+          </div>
+
+          {trackingCode ? <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Report received</p>
+            <h3 className="mt-2 text-lg font-bold">Your tracking ID</h3>
+            <p className="mt-3 rounded-xl bg-mint px-4 py-3 font-mono text-lg font-bold text-leaf">{trackingCode}</p>
+            <p className="mt-3 text-sm text-slate-600">Save this number to follow your report and share the card with neighbors.</p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => void exportCard()} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">Share / copy card</button>
+              <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">Share link</button>
+            </div>
+            <button type="button" onClick={() => { setTrackingCode(null); setStep(1); setPhoto(null); setSummary(""); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Report another issue</button>
+          </div> : <>
+            <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
+              {[
+                { number: 1, title: "Photo", caption: "Add evidence" },
+                { number: 2, title: "GPS / Pin", caption: "Tag location" },
+                { number: 3, title: "Submit", caption: "Check & send" },
+              ].map((item) => <li key={item.number} aria-current={step === item.number ? "step" : undefined} className={`rounded-xl px-2 py-2 text-center ${step === item.number ? "bg-leaf text-white" : step > item.number ? "bg-mint text-leaf" : "bg-sand text-slate-500"}`}>
+                <span className="block text-xs font-bold">{item.number}. {item.title}</span><span className="mt-0.5 block text-[10px]">{item.caption}</span>
+              </li>)}
+            </ol>
+
+            {step === 1 && <div className="space-y-3">
+              <div><h3 className="text-sm font-bold">Take a photo or choose one</h3><p className="mt-1 text-xs text-slate-600">A clear photo helps teams understand the issue. Required to submit.</p></div>
+              <input ref={cameraInput} type="file" accept="image/*" capture="environment" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
+              <input ref={galleryInput} type="file" accept="image/*" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => cameraInput.current?.click()} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">📷 Take photo</button>
+                <button type="button" onClick={() => galleryInput.current?.click()} className="tap-target rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">▧ Choose photo</button>
+              </div>
+              {photo ? <img src={photo} alt="Selected civic issue" className="max-h-44 w-full rounded-xl object-cover" /> : <div className="grid min-h-28 place-items-center rounded-xl border border-dashed border-slate-300 bg-sand text-sm text-slate-500">Your issue photo preview appears here</div>}
+              <button type="button" disabled={!photo} onClick={() => setStep(2)} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white">Continue to location <span aria-hidden="true">→</span></button>
+            </div>}
+
+            {step === 2 && <div className="space-y-3">
+              <label className="block text-sm font-semibold">Issue category
+                <select value={category} onChange={(event) => { setCategory(event.target.value as Category); setChecked(false); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                  {categories.map((item) => <option key={item} value={item}>{categoryLabel(item)}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-semibold">Describe the issue
+                <textarea value={summary} onChange={(event) => setSummary(event.target.value)} rows={3} maxLength={500} placeholder="What happened, and where should the team look?" className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 font-normal outline-none focus:border-leaf" />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={recordVoice} aria-pressed={voiceActive} className={`tap-target rounded-xl border px-3 text-sm font-bold ${voiceActive ? "border-rose-700 bg-rose-50 text-rose-800" : "border-slate-200 text-ink hover:bg-sand"}`}>
+                  {voiceActive ? <><span className="mr-1 inline-block h-2 w-2 animate-pulse rounded-full bg-rose-700" /> Listening…</> : "🎙 Add voice note"}
+                </button>
+                <button type="button" onClick={classifyPhoto} disabled={!photo || busy} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink hover:bg-sand">{busy ? "Tagging…" : "✨ Tag from photo"}</button>
+              </div>
+              <p className="text-[11px] text-slate-500">Voice text is editable above. If voice is unavailable, type your note.</p>
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-sand p-3">
+                <div><p className="text-sm font-bold">Pin the issue location</p><p className="mt-1 text-xs text-slate-600">Tap or drag the map pin; GPS is optional. Collapse this panel if you need more map space.</p></div>
+                <button type="button" onClick={useGps} className="tap-target shrink-0 rounded-xl border border-leaf px-3 text-xs font-bold text-leaf hover:bg-mint">◎ Use GPS</button>
+              </div>
+              <p className="font-mono text-[11px] text-slate-600">{location[0].toFixed(5)}, {location[1].toFixed(5)}</p>
+              <button type="button" onClick={() => setStep(3)} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white">Continue to nearby check <span aria-hidden="true">→</span></button>
+            </div>}
+
+            {step === 3 && <div className="space-y-3">
+              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">Location: {location[0].toFixed(5)}, {location[1].toFixed(5)}</p></div>
+              <button type="button" onClick={findMatches} disabled={busy} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">{busy ? "Checking nearby…" : "Check reports within 50m"}</button>
+              {busy && !checked && <div aria-label="Checking reports" className="animate-pulse space-y-2 rounded-2xl bg-sand p-4"><div className="h-3 w-2/3 rounded bg-slate-200" /><div className="h-3 w-full rounded bg-slate-200" /><div className="h-9 w-1/2 rounded bg-slate-200" /></div>}
+              {matches.length > 0 && (() => {
+                const match = matches[0];
+                return <div className="rounded-2xl border border-amber-400 bg-amber-50 p-3.5">
+                  <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold text-ink">Similar report within 50m</p><p className="mt-1 text-xs font-semibold text-slate-700">{match.tracking_code} · {Math.round(match.distance_m ?? 0)}m away</p></div><span className="whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-xs font-bold text-ink">▲ {match.upvote_count} upvotes</span></div>
+                  <p className="mt-2 text-sm text-slate-700">{match.summary}</p>
+                  <button type="button" onClick={() => void upvote(match.id)} disabled={busy} className="tap-target mt-3 w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white">{busy ? "Adding support…" : "Upvote Existing"}</button>
+                  <button type="button" onClick={() => setAllowDuplicate(true)} className="tap-target mt-1 w-full text-sm font-semibold text-slate-700 underline underline-offset-2">This is different — continue with a new ticket</button>
+                </div>;
+              })()}
+              {checked && matches.length === 0 && <p className="rounded-xl bg-mint p-3 text-sm font-semibold text-leaf">No matching reports within 50m. You can submit a new ticket.</p>}
+              {allowDuplicate && matches.length > 0 && <p className="text-xs font-semibold text-slate-700">You chose to continue with a separate report.</p>}
+              <button type="submit" disabled={busy} className="tap-target w-full rounded-xl bg-leaf px-4 text-sm font-bold text-white shadow-sm hover:bg-[#20563e]">{busy ? "Sending report…" : "Submit civic report"}</button>
+            </div>}
+
+            {step > 1 && <button type="button" onClick={() => setStep((current) => current - 1)} className="tap-target w-full rounded-xl border border-slate-200 text-sm font-semibold text-slate-700">← Back</button>}
+          </>}
+        </form>
+      </div>}
+
+      {message && <div role="status" aria-live="polite" className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-[1200] mx-auto max-w-lg rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-ink shadow-xl sm:bottom-5">{message}</div>}
+    </section>
+  );
+}
