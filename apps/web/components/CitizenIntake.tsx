@@ -321,9 +321,8 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
           onPick={(point) => { commitLocation(point, onLocationChange); setMessage("Map pin updated. Locality is being refreshed."); }}
           onMapMove={setMapCenter}
         />
+        {location && !nearbyLoading && !nearbyError && nearbyTickets.length === 0 && <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 w-[min(90%,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">No issues reported in this area yet. Be the first to report.</div>}
       </div>
-
-      {location && !nearbyLoading && !nearbyError && nearbyTickets.length === 0 && <div className="pointer-events-none absolute left-1/2 top-[calc(env(safe-area-inset-top)+7.5rem)] z-[5] w-[min(90%,420px)] -translate-x-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">No issues reported in this area yet. Be the first to report.</div>}
 
       <div className="pointer-events-none absolute left-1/2 top-[calc(env(safe-area-inset-top)+4.65rem)] z-10 -translate-x-1/2 sm:top-4 sm:left-auto sm:right-4 sm:translate-x-0">
         <span className="pointer-events-auto inline-flex min-h-9 max-w-[90vw] items-center gap-2 whitespace-nowrap rounded-full border border-white/80 bg-white/95 px-3 py-1.5 text-xs font-bold text-ink shadow-soft backdrop-blur">
@@ -379,8 +378,9 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <button type="button" disabled={!photo} onClick={() => setStep(2)} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white">Continue to location <span aria-hidden="true">→</span></button>
             </div>}
 
+            {(step === 2 || (userAccuracy != null && userAccuracy > 5000)) && <LocationControls accuracy={userAccuracy} locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => commitLocation(point, onSelect)} />}
+
             {step === 2 && <div className="space-y-3">
-              <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => commitLocation(point, onSelect)} />
               <label className="block text-sm font-semibold">Neighborhood / locality
                 <input value={ward} onChange={(event) => { setLocalityEdited(true); setWard(event.target.value); }} required maxLength={80} placeholder="Filled from the selected location" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
               </label>

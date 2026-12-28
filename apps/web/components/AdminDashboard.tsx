@@ -187,7 +187,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
     <div className="space-y-5">
       <section aria-label="Active map location" className="rounded-2xl border border-white bg-white p-3 shadow-soft sm:p-4">
         <div className="mb-2"><h2 className="text-sm font-bold">Nearby area</h2><p className="text-xs text-slate-600">{locality || (location ? "Resolving locality…" : "Set a location to load reports nearby.")}</p></div>
-        <LocationControls locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => { setMapCenter(point); onSelect(point); }} />
+        <LocationControls accuracy={userAccuracy} locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => { setMapCenter(point); onSelect(point); }} />
       </section>
 
       <section aria-label="Ticket summary" className="grid grid-cols-2 gap-2 bg-sand/95 sm:gap-3 lg:sticky lg:top-0 lg:z-30 lg:grid-cols-4 lg:py-2 lg:backdrop-blur">

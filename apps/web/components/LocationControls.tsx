@@ -5,13 +5,14 @@ import { GEOCODE_DEBOUNCE_MS, localityLabel, searchLocalities, type Coordinate, 
 
 type LocationControlsProps = {
   locality: string;
+  accuracy: number | null;
   locationError: string;
   locating: boolean;
   onLocate: () => void;
   onSelect: (location: Coordinate) => void;
 };
 
-export default function LocationControls({ locality, locationError, locating, onLocate, onSelect }: LocationControlsProps) {
+export default function LocationControls({ locality, accuracy, locationError, locating, onLocate, onSelect }: LocationControlsProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<NominatimResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -62,7 +63,10 @@ export default function LocationControls({ locality, locationError, locating, on
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <p className="min-w-0 truncate text-xs font-semibold text-slate-700" aria-live="polite">{locality || "Choose a location"}</p>
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold text-slate-700" aria-live="polite">{locality || "Choose a location"}</p>
+          {accuracy != null && accuracy > 5000 && <p role="status" className="mt-1 text-[11px] font-medium text-amber-800">Approximate location — search or drag pin to refine</p>}
+        </div>
         <button type="button" onClick={onLocate} disabled={locating} className="tap-target shrink-0 rounded-xl border border-leaf px-3 text-xs font-bold text-leaf hover:bg-mint">
           {locating ? "Locating…" : "◎ Locate Me"}
         </button>
