@@ -24,6 +24,10 @@ TICKET_FIELDS = (
     "id,tracking_code,category,summary,ward,status,latitude,longitude,photo_url,"
     "resolution_photo_url,upvote_count,created_at,escalated_at,resolved_at"
 )
+TRACKING_FIELDS = (
+    "tracking_code,category,summary,ward,status,photo_url,resolution_photo_url,"
+    "latitude,longitude,created_at,updated_at"
+)
 logger = logging.getLogger(__name__)
 
 
@@ -192,6 +196,30 @@ def list_tickets(
     if status:
         rows = [row for row in rows if row["status"] == status]
     return rows
+
+
+@app.get("/api/tickets/track/{tracking_code}")
+def track_ticket(tracking_code: str) -> dict[str, Any]:
+    normalized_code = tracking_code.strip()
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", normalized_code):
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    try:
+        result = (
+            _require_supabase()
+            .table("tickets")
+            .select(TRACKING_FIELDS)
+            .ilike("tracking_code", normalized_code)
+            .maybe_single()
+            .execute()
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Ticket tracking is temporarily unavailable") from exc
+    ticket = result.data
+    if not ticket or ticket["tracking_code"].casefold() != normalized_code.casefold():
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return {field: ticket.get(field) for field in TRACKING_FIELDS.split(",")}
 
 
 @app.post("/api/ai/classify")

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AdminDashboard from "@/components/AdminDashboard";
 import CitizenIntake from "@/components/CitizenIntake";
+import TrackComplaint from "@/components/TrackComplaint";
+import type { TrackedTicket } from "@/lib/api";
 import { GEOCODE_DEBOUNCE_MS, reverseGeocode, type Coordinate } from "@/lib/location";
 
 type View = "citizen" | "admin";
@@ -15,8 +17,11 @@ export default function Home() {
   const [locality, setLocality] = useState("");
   const [locationError, setLocationError] = useState("");
   const [locating, setLocating] = useState(false);
+  const [trackPanelOpen, setTrackPanelOpen] = useState(false);
+  const [trackRequest, setTrackRequest] = useState<{ code: string; version: number } | null>(null);
   const manualLocation = useRef(false);
   const locationRequest = useRef(0);
+  const trackRequestVersion = useRef(0);
 
   const locateMe = useCallback((explicit = true) => {
     if (explicit) manualLocation.current = false;
@@ -61,6 +66,17 @@ export default function Home() {
     setLocating(false);
   }, []);
 
+  const openTracking = useCallback((code?: string) => {
+    if (code) setTrackRequest({ code, version: ++trackRequestVersion.current });
+    setTrackPanelOpen(true);
+  }, []);
+
+  const jumpToTrackedTicket = useCallback((ticket: TrackedTicket) => {
+    setView("citizen");
+    selectLocation([ticket.latitude, ticket.longitude]);
+    setTrackPanelOpen(false);
+  }, [selectLocation]);
+
   useEffect(() => { locateMe(false); }, [locateMe]);
 
   useEffect(() => {
@@ -102,19 +118,23 @@ export default function Home() {
             <span className="grid h-11 w-11 place-items-center rounded-2xl bg-leaf text-xl font-bold text-white max-sm:h-9 max-sm:w-9">न</span>
             <span><strong className="block text-lg leading-5 max-sm:text-sm">NagarDrishti</strong><span className="hidden text-xs text-slate-500 sm:block">See it. Report it. Solve it.</span><span className="block max-w-[34vw] truncate text-[10px] font-medium text-leaf sm:hidden" aria-live="polite">{locality || (location ? "Resolving locality…" : "Finding your location…")}</span></span>
           </a>
-          <div className="flex items-center gap-2 rounded-xl bg-sand p-1" role="tablist" aria-label="Choose workspace">
-            <button role="tab" aria-selected={view === "citizen"} onClick={() => setView("citizen")} className={`tap-target rounded-lg px-3 text-xs font-semibold sm:px-4 sm:py-2 sm:text-sm ${view === "citizen" ? "bg-white text-leaf shadow-sm" : "text-slate-600"}`}>Report</button>
-            <button role="tab" aria-selected={view === "admin"} onClick={() => setView("admin")} className={`tap-target rounded-lg px-3 text-xs font-semibold sm:px-4 sm:py-2 sm:text-sm ${view === "admin" ? "bg-white text-leaf shadow-sm" : "text-slate-600"}`}>Admin</button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl bg-sand p-1" role="tablist" aria-label="Choose workspace">
+              <button role="tab" aria-selected={view === "citizen"} onClick={() => setView("citizen")} className={`tap-target rounded-lg px-3 text-xs font-semibold sm:px-4 sm:py-2 sm:text-sm ${view === "citizen" ? "bg-white text-leaf shadow-sm" : "text-slate-600"}`}>Report</button>
+              <button role="tab" aria-selected={view === "admin"} onClick={() => setView("admin")} className={`tap-target rounded-lg px-3 text-xs font-semibold sm:px-4 sm:py-2 sm:text-sm ${view === "admin" ? "bg-white text-leaf shadow-sm" : "text-slate-600"}`}>Admin</button>
+            </div>
+            <button type="button" aria-controls="track-panel" aria-expanded={trackPanelOpen} onClick={() => setTrackPanelOpen((open) => !open)} className="tap-target rounded-xl border border-leaf px-3 text-xs font-bold text-leaf sm:px-4 sm:text-sm">Track</button>
           </div>
         </div>
       </header>
+      <TrackComplaint key={trackRequest?.version ?? 0} open={trackPanelOpen} initialCode={trackRequest?.code ?? ""} requestVersion={trackRequest?.version ?? 0} onClose={() => setTrackPanelOpen(false)} onShowOnMap={jumpToTrackedTicket} />
       <div className={`mx-auto max-w-7xl px-4 pb-12 pt-6 sm:px-6 lg:px-8 ${view === "citizen" ? "max-sm:fixed max-sm:inset-0 max-sm:z-0 max-sm:max-w-none max-sm:p-0" : ""}`}>
         <div className={`mb-6 flex flex-wrap items-end justify-between gap-3 ${view === "citizen" ? "max-sm:hidden" : ""}`}>
           <div><p className="text-xs font-bold uppercase tracking-[.18em] text-leaf">{locality || (location ? "Resolving locality…" : "Location not set")}</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">{view === "citizen" ? "Make your neighborhood count." : "Local action, at a glance."}</h1></div>
           <span className="rounded-full border border-emerald-900/10 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600">Live community reports</span>
         </div>
         {view === "citizen"
-          ? <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />
+          ? <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
           : <AdminDashboard location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />}
       </div>
       <footer className={`border-t border-emerald-950/10 bg-white py-5 text-center text-xs text-slate-500 ${view === "citizen" ? "max-sm:hidden" : ""}`}>Built for communities who care about the place they call home.</footer>

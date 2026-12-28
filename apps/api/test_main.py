@@ -60,6 +60,39 @@ class BrokenSupabase:
         raise RuntimeError("database connection failed")
 
 
+class TrackingTable:
+    def __init__(self, row):
+        self.row = row
+        self.fields = None
+        self.lookup = None
+
+    def select(self, fields):
+        self.fields = fields
+        return self
+
+    def ilike(self, field, value):
+        self.lookup = (field, value)
+        return self
+
+    def maybe_single(self):
+        return self
+
+    def execute(self):
+        row = self.row
+        if row and row["tracking_code"].casefold() != self.lookup[1].casefold():
+            row = None
+        return SimpleNamespace(data=row)
+
+
+class TrackingSupabase:
+    def __init__(self, row):
+        self.query = TrackingTable(row)
+
+    def table(self, name):
+        assert name == "tickets"
+        return self.query
+
+
 def test_ticket_endpoints_require_supabase(monkeypatch):
     monkeypatch.setattr(main, "supabase", None)
 
@@ -88,6 +121,32 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
     assert database.rpc_args == {
         "lat": 25.6, "lng": 85.1, "radius_m": 8000, "p_category": None,
     }
+
+
+def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(monkeypatch):
+    ticket = {
+        "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
+        "ward": "Central", "status": "resolved", "photo_url": "issue.jpg",
+        "resolution_photo_url": "proof.jpg", "latitude": 25.6, "longitude": 85.1,
+        "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-02T10:00:00+00:00",
+    }
+    database = TrackingSupabase(ticket)
+    monkeypatch.setattr(main, "supabase", database)
+
+    response = client.get("/api/tickets/track/nd-a1b2c3d4")
+
+    assert response.status_code == 200
+    assert response.json() == ticket
+    assert database.query.lookup == ("tracking_code", "nd-a1b2c3d4")
+    assert "updated_at" in database.query.fields
+
+
+def test_track_ticket_lookup_returns_404_when_missing(monkeypatch):
+    monkeypatch.setattr(main, "supabase", TrackingSupabase(None))
+
+    response = client.get("/api/tickets/track/ND-FFFFFFFF")
+
+    assert response.status_code == 404
 
 
 def test_supabase_client_strips_url_slashes_and_accepts_legacy_and_new_keys(monkeypatch):

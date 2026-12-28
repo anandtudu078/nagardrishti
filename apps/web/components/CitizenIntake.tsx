@@ -19,6 +19,7 @@ type CitizenIntakeProps = {
   onLocate: () => void;
   onSelect: (location: Coordinate) => void;
   onLocationChange: (location: Coordinate) => void;
+  onTrackStatus: (trackingCode: string) => void;
 };
 
 type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
@@ -65,7 +66,7 @@ function voterKey(): string {
   return key;
 }
 
-export default function CitizenIntake({ location, userLocation, userAccuracy, locality, locationError, locating, onLocate, onSelect, onLocationChange }: CitizenIntakeProps) {
+export default function CitizenIntake({ location, userLocation, userAccuracy, locality, locationError, locating, onLocate, onSelect, onLocationChange, onTrackStatus }: CitizenIntakeProps) {
   const [category, setCategory] = useState<Category>("pothole");
   const [summary, setSummary] = useState("");
   const [ward, setWard] = useState("");
@@ -309,6 +310,16 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
     }
   }
 
+  async function copyTrackingCode() {
+    if (!trackingCode) return;
+    try {
+      await navigator.clipboard.writeText(trackingCode);
+      setMessage("Tracking code copied.");
+    } catch {
+      setMessage("Clipboard access is unavailable. Select and copy the tracking code above.");
+    }
+  }
+
   return (
     <section className="citizen-workspace relative isolate -mx-4 h-[100dvh] w-full overflow-hidden max-sm:mx-0 sm:mx-0 sm:h-[calc(100dvh-11rem)] sm:min-h-[590px] lg:grid lg:grid-cols-[minmax(350px,.84fr)_minmax(0,1.16fr)] lg:gap-5 lg:overflow-visible">
       <div className="absolute inset-0 overflow-hidden border-y border-slate-200 bg-slate-100 sm:rounded-3xl sm:border lg:relative lg:col-start-2 lg:row-start-1 lg:min-h-0">
@@ -351,8 +362,10 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
             <p className="mt-3 rounded-xl bg-mint px-4 py-3 font-mono text-lg font-bold text-leaf">{trackingCode}</p>
             <p className="mt-3 text-sm text-slate-600">Save this number to follow your report and share the card with neighbors.</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => void exportCard()} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">Share / copy card</button>
-              <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">Share link</button>
+              <button type="button" onClick={() => void copyTrackingCode()} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">Copy code</button>
+              <button type="button" onClick={() => onTrackStatus(trackingCode)} className="tap-target rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">Track status</button>
+              <button type="button" onClick={() => void exportCard()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share / copy card</button>
+              <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
             </div>
             <button type="button" onClick={() => { setTrackingCode(null); setStep(1); setPhoto(null); setSummary(""); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Report another issue</button>
           </div> : <>

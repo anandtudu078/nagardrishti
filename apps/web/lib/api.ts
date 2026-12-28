@@ -19,6 +19,10 @@ export type Ticket = {
   distance_m?: number;
 };
 
+export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary" | "ward" | "status" | "photo_url" | "resolution_photo_url" | "latitude" | "longitude" | "created_at"> & {
+  updated_at: string;
+};
+
 const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

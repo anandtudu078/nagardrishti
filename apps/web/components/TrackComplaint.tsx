@@ -1,0 +1,107 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, categoryLabel, statusLabel, type TrackedTicket } from "@/lib/api";
+
+type TrackComplaintProps = {
+  open: boolean;
+  initialCode: string;
+  requestVersion: number;
+  onClose: () => void;
+  onShowOnMap: (ticket: TrackedTicket) => void;
+};
+
+export default function TrackComplaint({ open, initialCode, requestVersion, onClose, onShowOnMap }: TrackComplaintProps) {
+  const [trackingCode, setTrackingCode] = useState("");
+  const [ticket, setTicket] = useState<TrackedTicket | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  const requestId = useRef(0);
+
+  const lookup = useCallback(async (code: string) => {
+    const normalizedCode = code.trim();
+    if (!normalizedCode) {
+      setTicket(null);
+      setMessage("Enter your tracking code to find a complaint.");
+      return;
+    }
+    const currentRequest = ++requestId.current;
+    setLoading(true);
+    setTicket(null);
+    setMessage("");
+    try {
+      const result = await api<TrackedTicket>(`/api/tickets/track/${encodeURIComponent(normalizedCode)}`);
+      if (currentRequest === requestId.current) setTicket(result);
+    } catch (error) {
+      if (currentRequest === requestId.current) setMessage(error instanceof Error ? error.message : "Could not load this complaint.");
+    } finally {
+      if (currentRequest === requestId.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || !initialCode) return;
+    setTrackingCode(initialCode);
+    void lookup(initialCode);
+  }, [open, initialCode, requestVersion, lookup]);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-[1300] flex justify-end bg-ink/35" onMouseDown={onClose}>
+      <section id="track-panel" role="dialog" aria-modal="true" aria-labelledby="track-title" onMouseDown={(event) => event.stopPropagation()} className="h-[100dvh] w-full overflow-y-auto bg-white px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] shadow-2xl sm:max-w-md">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Citizen services</p>
+            <h2 id="track-title" className="mt-1 text-2xl font-bold">Track complaint</h2>
+            <p className="mt-1 text-sm text-slate-600">Use the tracking code from your report confirmation.</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close tracking panel" className="tap-target grid place-items-center rounded-xl border border-slate-200 text-xl text-slate-600">×</button>
+        </div>
+
+        <form onSubmit={(event) => { event.preventDefault(); void lookup(trackingCode); }} className="mt-6 space-y-3">
+          <label htmlFor="complaint-tracking-code" className="block text-sm font-semibold">Tracking code</label>
+          <input id="complaint-tracking-code" value={trackingCode} onChange={(event) => setTrackingCode(event.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="ND-XXXXXXXX" className="min-h-12 w-full rounded-xl border border-slate-300 px-3 font-mono uppercase outline-none focus:border-leaf focus:ring-2 focus:ring-leaf/20" />
+          <button type="submit" disabled={loading} className="tap-target w-full rounded-xl bg-leaf px-4 text-sm font-bold text-white">{loading ? "Looking up…" : "Check status"}</button>
+        </form>
+
+        {loading && <div aria-label="Loading complaint status" className="mt-5 animate-pulse space-y-3 rounded-2xl bg-sand p-4"><div className="h-4 w-2/3 rounded bg-slate-200" /><div className="h-3 w-full rounded bg-slate-200" /><div className="h-32 rounded-xl bg-slate-200" /></div>}
+        {message && !loading && <p role="status" className="mt-5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{message}</p>}
+
+        {ticket && !loading && <article className="mt-6 space-y-4">
+          <div className="rounded-2xl border border-emerald-200 bg-mint p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div><p className="text-xs font-bold uppercase tracking-wide text-leaf">{ticket.tracking_code}</p><h3 className="mt-1 text-lg font-bold">{categoryLabel(ticket.category)}</h3></div>
+              <span className="rounded-full border border-leaf/20 bg-white px-3 py-1.5 text-xs font-bold capitalize text-leaf">{statusLabel(ticket.status)}</span>
+            </div>
+            <p className="mt-2 text-sm text-slate-700">{ticket.summary}</p>
+            <p className="mt-2 text-xs text-slate-600">{ticket.ward}</p>
+            <p className="mt-3 text-[11px] text-slate-500">Last updated {new Date(ticket.updated_at).toLocaleString()}</p>
+          </div>
+
+          <div>
+            <h3 className="mb-2 text-sm font-bold">Reported evidence</h3>
+            {ticket.photo_url ? <img src={ticket.photo_url} alt="Photo submitted with the complaint" className="max-h-56 w-full rounded-xl bg-slate-100 object-contain" /> : <p className="rounded-xl bg-sand p-3 text-sm text-slate-600">No evidence photo is available.</p>}
+          </div>
+
+          {ticket.status === "resolved" && <div>
+            <h3 className="mb-2 text-sm font-bold">Resolution proof</h3>
+            {ticket.resolution_photo_url ? <img src={ticket.resolution_photo_url} alt="Photo proof of the resolved complaint" className="max-h-56 w-full rounded-xl bg-slate-100 object-contain" /> : <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Resolution proof photo is not available.</p>}
+          </div>}
+
+          <button type="button" onClick={() => onShowOnMap(ticket)} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">Jump to map pin</button>
+          <button type="button" onClick={() => void lookup(trackingCode)} disabled={loading} className="tap-target w-full rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700">Refresh status</button>
+        </article>}
+      </section>
+    </div>
+  );
+}
