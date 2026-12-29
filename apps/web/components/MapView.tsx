@@ -3,7 +3,7 @@
 import L from "leaflet";
 import { Circle, CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { Category, Ticket } from "@/lib/api";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Coordinate } from "@/lib/location";
 import "leaflet/dist/leaflet.css";
 
@@ -90,6 +90,7 @@ function MapResize({ resizeKey }: { resizeKey?: MapProps["resizeKey"] }) {
 }
 
 export default function MapView({ tickets = [], location, userLocation, userAccuracy, onPick, onMapMove, onTicketSelect, resizeKey, zoom = 15 }: MapProps) {
+  const [mapLayer, setMapLayer] = useState<"map" | "satellite">("map");
   const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as Coordinate : neutralCenter);
   const mapZoom = location || tickets.length ? zoom : 2;
   return (
@@ -98,10 +99,34 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
       <MapResize resizeKey={resizeKey} />
       <MapClick onPick={onPick} />
       <MapMove onMapMove={onMapMove} />
-      <TileLayer
+      {mapLayer === "map" ? <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
+      /> : <>
+        <TileLayer
+          attribution="Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics"
+          url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+        />
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          url="https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png"
+          opacity={0.8}
+        />
+      </>}
+      <div className="absolute right-3 top-3 z-[1000] flex rounded-full border border-white/80 bg-white/95 p-1 shadow-lg backdrop-blur">
+        <button
+          type="button"
+          aria-pressed={mapLayer === "map"}
+          onClick={() => setMapLayer("map")}
+          className={`min-h-9 rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "map" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
+        >Map</button>
+        <button
+          type="button"
+          aria-pressed={mapLayer === "satellite"}
+          onClick={() => setMapLayer("satellite")}
+          className={`min-h-9 rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "satellite" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
+        >Satellite</button>
+      </div>
       {userLocation && userAccuracy != null && userAccuracy > 0 && <Circle center={userLocation} radius={userAccuracy} pathOptions={{ color: "#2563eb", weight: 1, fillColor: "#3b82f6", fillOpacity: 0.12 }} />}
       {userLocation && <CircleMarker center={userLocation} radius={8} pathOptions={{ color: "#ffffff", weight: 3, fillColor: "#2563eb", fillOpacity: 0.72 }}>
         <Tooltip direction="top" offset={[0, -7]} permanent>You are here</Tooltip>
