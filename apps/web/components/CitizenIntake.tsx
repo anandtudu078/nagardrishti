@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { api, categoryLabel, departmentForCategory, DEPARTMENTS, type Category, type Department, type Ticket } from "@/lib/api";
+import ComplaintDispatch from "@/components/ComplaintDispatch";
 import LocationControls from "@/components/LocationControls";
 import type { Coordinate } from "@/lib/location";
 
@@ -163,7 +164,8 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
 
   async function pickPhoto(file?: File) {
     if (!file) return;
-    if (!file.type.startsWith("image/")) return setMessage("Choose an image file for the issue photo.");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type.toLowerCase())) return setMessage("Choose a JPEG, PNG, or WebP image.");
+    if (file.size > 5 * 1024 * 1024) return setMessage("Choose an image under 5 MB.");
     try {
       setPhoto(await photoDataUrl(file));
       setStep(2);
@@ -367,6 +369,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <button type="button" onClick={() => void exportCard()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share / copy card</button>
               <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
             </div>
+            {submittedTicket && <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>}
             <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Report another issue</button>
           </div> : <>
             <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
@@ -381,8 +384,8 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
 
             {step === 1 && <div className="space-y-3">
               <div><h3 className="text-sm font-bold">Take a photo or choose one</h3><p className="mt-1 text-xs text-slate-600">A clear photo helps teams understand the issue. Required to submit.</p></div>
-              <input ref={cameraInput} type="file" accept="image/*" capture="environment" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
-              <input ref={galleryInput} type="file" accept="image/*" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
+              <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
+              <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <button type="button" onClick={() => cameraInput.current?.click()} className="tap-target w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white">📷 Take photo</button>
                 <button type="button" onClick={() => galleryInput.current?.click()} className="tap-target w-full rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">▧ Choose photo</button>

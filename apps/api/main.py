@@ -11,9 +11,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+from starlette.responses import JSONResponse
 
 load_dotenv()
 
@@ -45,6 +51,18 @@ TRACKING_FIELDS = (
     "latitude,longitude,created_at,updated_at"
 )
 logger = logging.getLogger(__name__)
+MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_DATA_URL_LENGTH = 7_000_000
+ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _client_ip(request: Request) -> str:
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    forwarded_ip = forwarded_for.split(",", 1)[0].strip()
+    return forwarded_ip or get_remote_address(request)
+
+
+limiter = Limiter(key_func=_client_ip)
 
 
 def _create_supabase_client():
@@ -71,7 +89,7 @@ class TicketCreate(BaseModel):
     jurisdiction_label: str | None = Field(default=None, max_length=200)
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
-    photo_url: str = Field(min_length=1, max_length=2_000_000)
+    photo_url: str = Field(min_length=1, max_length=MAX_IMAGE_DATA_URL_LENGTH)
 
 
 class DuplicateCheck(BaseModel):
@@ -87,12 +105,16 @@ class UpvoteRequest(BaseModel):
 
 class StatusUpdate(BaseModel):
     status: TicketStatus
-    resolution_photo_url: str | None = Field(default=None, max_length=2_000_000)
+    resolution_photo_url: str | None = Field(default=None, max_length=MAX_IMAGE_DATA_URL_LENGTH)
 
 
 class ClassifyRequest(BaseModel):
-    photo_url: str | None = Field(default=None, max_length=2_000_000)
+    photo_url: str | None = Field(default=None, max_length=MAX_IMAGE_DATA_URL_LENGTH)
     description: str = Field(default="", max_length=1000)
+
+
+class AdminVerifyRequest(BaseModel):
+    passcode: str | None = None
 
 
 class ClassificationResult(BaseModel):
@@ -106,6 +128,7 @@ def now_iso() -> str:
 
 
 app = FastAPI(title="NagarDrishti API", version="1.0.0")
+app.state.limiter = limiter
 origins = [origin.strip() for origin in os.getenv("WEB_ORIGIN", "http://localhost:3000").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -116,10 +139,51 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Please try again later."})
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError):
+    oversized_image = any(
+        error.get("type") == "string_too_long"
+        and error.get("loc", ())[-1:] in [("photo_url",), ("resolution_photo_url",)]
+        for error in exc.errors()
+    )
+    if oversized_image:
+        return JSONResponse(status_code=413, content={"detail": "Image uploads must be 5 MB or smaller."})
+    return await request_validation_exception_handler(request, exc)
+
+
 def _require_supabase():
     if supabase is None:
         raise HTTPException(status_code=503, detail="Ticket storage is unavailable; configure Supabase to use ticket services")
     return supabase
+
+
+def _require_admin(passcode: str | None) -> None:
+    expected = os.getenv("ADMIN_PASSCODE", "")
+    if not expected or not passcode or not secrets.compare_digest(passcode, expected):
+        raise HTTPException(status_code=401, detail="Admin passcode is missing or invalid")
+
+
+def _validate_image_reference(image_reference: str | None) -> None:
+    if image_reference is None:
+        return
+    if image_reference.startswith("https://"):
+        return
+    match = re.fullmatch(r"data:([^;,]+);base64,(.*)", image_reference, re.DOTALL)
+    if not match or match.group(1).lower() not in ALLOWED_IMAGE_MIME_TYPES:
+        raise HTTPException(status_code=400, detail="Upload must be a JPEG, PNG, or WebP image.")
+    try:
+        image_bytes = base64.b64decode(match.group(2), validate=True)
+    except (ValueError, base64.binascii.Error) as exc:
+        raise HTTPException(status_code=400, detail="The image upload is invalid or corrupted.") from exc
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="The image upload is empty.")
+    if len(image_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image uploads must be 5 MB or smaller.")
 
 
 def _distance_m(latitude: float, longitude: float, row: dict[str, Any]) -> float:
@@ -188,6 +252,12 @@ def health() -> dict[str, Any]:
     }
 
 
+@app.post("/api/admin/verify")
+def verify_admin(request: AdminVerifyRequest) -> dict[str, bool]:
+    _require_admin(request.passcode)
+    return {"verified": True}
+
+
 @app.get("/api/tickets")
 def list_tickets(
     ward: str | None = Query(default=None),
@@ -224,7 +294,8 @@ def list_tickets(
 
 
 @app.get("/api/tickets/track/{tracking_code}")
-def track_ticket(tracking_code: str) -> dict[str, Any]:
+@limiter.limit("30/minute")
+def track_ticket(request: Request, tracking_code: str) -> dict[str, Any]:
     normalized_code = tracking_code.strip()
     if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", normalized_code):
         raise HTTPException(status_code=404, detail="Ticket not found")
@@ -249,6 +320,7 @@ def track_ticket(tracking_code: str) -> dict[str, Any]:
 
 @app.post("/api/ai/classify")
 def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
+    _validate_image_reference(request.photo_url)
     category: str = "other"
     summary = request.description.strip()[:160]
     confidence = 0.45
@@ -322,19 +394,21 @@ def check_duplicates(request: DuplicateCheck) -> dict[str, Any]:
 
 
 @app.post("/api/tickets", status_code=201)
-def create_ticket(request: TicketCreate) -> dict[str, Any]:
+@limiter.limit("5/minute")
+def create_ticket(request: Request, ticket_request: TicketCreate) -> dict[str, Any]:
+    _validate_image_reference(ticket_request.photo_url)
     tracking_code = _make_tracking_code()
     values = {
         "tracking_code": tracking_code,
-        "category": request.category,
-        "summary": request.summary.strip(),
-        "ward": request.ward.strip(),
-        "department": request.department or DEPARTMENT_BY_CATEGORY[request.category],
-        "jurisdiction_label": (request.jurisdiction_label.strip() or None) if request.jurisdiction_label else None,
+        "category": ticket_request.category,
+        "summary": ticket_request.summary.strip(),
+        "ward": ticket_request.ward.strip(),
+        "department": ticket_request.department or DEPARTMENT_BY_CATEGORY[ticket_request.category],
+        "jurisdiction_label": (ticket_request.jurisdiction_label.strip() or None) if ticket_request.jurisdiction_label else None,
         "status": "pending",
-        "latitude": request.latitude,
-        "longitude": request.longitude,
-        "photo_url": request.photo_url,
+        "latitude": ticket_request.latitude,
+        "longitude": ticket_request.longitude,
+        "photo_url": ticket_request.photo_url,
     }
     try:
         result = _require_supabase().table("tickets").insert(values).execute()
@@ -362,9 +436,15 @@ def upvote_ticket(ticket_id: str, request: UpvoteRequest) -> dict[str, Any]:
 
 
 @app.patch("/api/tickets/{ticket_id}/status")
-def update_ticket_status(ticket_id: str, request: StatusUpdate) -> dict[str, Any]:
+def update_ticket_status(
+    ticket_id: str,
+    request: StatusUpdate,
+    x_admin_passcode: str | None = Header(default=None, alias="X-Admin-Passcode"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_passcode)
     if request.status == "resolved" and not request.resolution_photo_url:
         raise HTTPException(status_code=422, detail="A proof photo is required to resolve a ticket")
+    _validate_image_reference(request.resolution_photo_url)
     values: dict[str, Any] = {"status": request.status}
     if request.status == "resolved":
         values["resolution_photo_url"] = request.resolution_photo_url
@@ -383,7 +463,10 @@ def update_ticket_status(ticket_id: str, request: StatusUpdate) -> dict[str, Any
 
 
 @app.post("/api/escalations/run")
-def run_escalations() -> dict[str, Any]:
+def run_escalations(
+    x_admin_passcode: str | None = Header(default=None, alias="X-Admin-Passcode"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_passcode)
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     try:
         rows = _all_tickets()

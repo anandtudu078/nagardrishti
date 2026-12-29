@@ -1,8 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, categoryLabel, DEPARTMENTS, statusLabel, type Department, type Ticket, type TicketStatus } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { api, ApiError, categoryLabel, DEPARTMENTS, statusLabel, type Department, type Ticket, type TicketStatus } from "@/lib/api";
 import LocationControls from "@/components/LocationControls";
 import type { Coordinate } from "@/lib/location";
 
@@ -60,6 +60,11 @@ async function imageDataUrl(file: File): Promise<string> {
 }
 
 export default function AdminDashboard({ location, userLocation, userAccuracy, locality, locationError, locating, onLocate, onSelect }: AdminDashboardProps) {
+  const [adminPasscode, setAdminPasscode] = useState("");
+  const [passcodeDraft, setPasscodeDraft] = useState("");
+  const [authReady, setAuthReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [mapCenter, setMapCenter] = useState<Coordinate | null>(location);
   const [ward, setWard] = useState("all");
@@ -78,11 +83,74 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
   const proofInput = useRef<HTMLInputElement>(null);
   const loadController = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    const savedPasscode = window.sessionStorage.getItem("nagardrishti-admin-passcode");
+    if (!savedPasscode) {
+      setAuthReady(true);
+      return () => { active = false; };
+    }
+    void api<{ verified: boolean }>("/api/admin/verify", {
+      method: "POST",
+      body: JSON.stringify({ passcode: savedPasscode }),
+    }).then(() => {
+      if (active) setAdminPasscode(savedPasscode);
+    }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 401) window.sessionStorage.removeItem("nagardrishti-admin-passcode");
+      if (active) setAuthMessage(error instanceof ApiError && error.status === 401
+        ? "The saved admin session is no longer valid. Enter your passcode again."
+        : "Could not reach the admin service. Check the connection and try again.");
+    }).finally(() => {
+      if (active) setAuthReady(true);
+    });
+    return () => { active = false; };
+  }, []);
+
   useEffect(() => { setMapCenter(location); }, [location]);
+
+  async function unlockAdmin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthMessage("");
+    try {
+      await api<{ verified: boolean }>("/api/admin/verify", {
+        method: "POST",
+        body: JSON.stringify({ passcode: passcodeDraft }),
+      });
+      window.sessionStorage.setItem("nagardrishti-admin-passcode", passcodeDraft);
+      setAdminPasscode(passcodeDraft);
+      setPasscodeDraft("");
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Could not verify the admin passcode.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  function lockAdmin() {
+    window.sessionStorage.removeItem("nagardrishti-admin-passcode");
+    setAdminPasscode("");
+    setPasscodeDraft("");
+    setAuthMessage("Admin session locked.");
+  }
+
+  const resetUnauthorizedSession = useCallback((error: unknown): boolean => {
+    if (!(error instanceof ApiError) || error.status !== 401) return false;
+    window.sessionStorage.removeItem("nagardrishti-admin-passcode");
+    setAdminPasscode("");
+    setPasscodeDraft("");
+    setAuthMessage("Admin session expired. Enter your passcode to continue.");
+    return true;
+  }, []);
 
   const refresh = useCallback(async () => {
     const center = mapCenter ?? location;
     loadController.current?.abort();
+    if (!authReady || !adminPasscode) {
+      setTickets([]);
+      setLoading(false);
+      return;
+    }
     if (!center) {
       setTickets([]);
       setSelectedId(null);
@@ -102,19 +170,23 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
       if (ward !== "all") search.set("ward", ward);
       if (department !== "all") search.set("department", department);
       if (jurisdiction.trim()) search.set("jurisdiction", jurisdiction.trim());
-      const rows = await api<Ticket[]>(`/api/tickets?${search}`, { signal: controller.signal });
+      const rows = await api<Ticket[]>(`/api/tickets?${search}`, {
+        signal: controller.signal,
+        headers: { "X-Admin-Passcode": adminPasscode },
+      });
       if (controller.signal.aborted) return;
       setTickets(rows);
       setSelectedId((current) => current && rows.some((ticket) => ticket.id === current) ? current : rows[0]?.id ?? null);
     } catch (error) {
       if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+      if (resetUnauthorizedSession(error)) return;
       setTicketsError(true);
       setNotice(error instanceof Error ? error.message : "Could not load the dashboard.");
     }
     finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [ward, department, jurisdiction, location, mapCenter]);
+  }, [ward, department, jurisdiction, location, mapCenter, authReady, adminPasscode, resetUnauthorizedSession]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void refresh(), 350);
@@ -150,10 +222,14 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
 
   async function runEscalations() {
     try {
-      const packet = await api<{ generated_at: string; count: number; tickets: Ticket[] }>("/api/escalations/run", { method: "POST" });
+      const packet = await api<{ generated_at: string; count: number; tickets: Ticket[] }>("/api/escalations/run", {
+        method: "POST", headers: { "X-Admin-Passcode": adminPasscode },
+      });
       setEscalationPacket(packet); setNotice(`Escalation packet generated with ${packet.count} overdue report${packet.count === 1 ? "" : "s"}.`);
       await refresh();
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not generate escalation packet."); }
+    } catch (error) {
+      if (!resetUnauthorizedSession(error)) setNotice(error instanceof Error ? error.message : "Could not generate escalation packet.");
+    }
   }
 
   async function changeStatus(status: TicketStatus) {
@@ -167,10 +243,14 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
     setSavingStatus(true);
     try {
       await api<Ticket>(`/api/tickets/${selected.id}/status`, {
-        method: "PATCH", body: JSON.stringify({ status, ...(resolutionPhoto ? { resolution_photo_url: resolutionPhoto } : {}) }),
+        method: "PATCH",
+        headers: { "X-Admin-Passcode": adminPasscode },
+        body: JSON.stringify({ status, ...(resolutionPhoto ? { resolution_photo_url: resolutionPhoto } : {}) }),
       });
       setResolutionOpen(false); setProofPhoto(null); setNotice(`${selected.tracking_code} updated to ${statusLabel(status)}.`); await refresh();
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not update ticket status."); }
+    } catch (error) {
+      if (!resetUnauthorizedSession(error)) setNotice(error instanceof Error ? error.message : "Could not update ticket status.");
+    }
     finally { setSavingStatus(false); }
   }
 
@@ -181,14 +261,35 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
 
   async function chooseProof(file?: File) {
     if (!file) return;
-    if (!file.type.startsWith("image/")) return setNotice("Choose an image as proof of resolution.");
-    if (file.size > 1_400_000) return setNotice("Choose a photo under 1.4 MB for this demo.");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type.toLowerCase())) return setNotice("Choose a JPEG, PNG, or WebP proof image.");
+    if (file.size > 5 * 1024 * 1024) return setNotice("Choose a proof photo under 5 MB.");
     try { setProofPhoto(await imageDataUrl(file)); setNotice(""); }
     catch (error) { setNotice(error instanceof Error ? error.message : "Could not load proof photo."); }
   }
 
+  if (!authReady) {
+    return <section aria-label="Verifying admin session" className="mx-auto w-full max-w-lg animate-pulse rounded-3xl border border-white bg-white p-6 text-sm font-semibold text-slate-600 shadow-soft">Verifying admin session…</section>;
+  }
+
+  if (!adminPasscode) {
+    return <section className="safe-bottom mx-auto w-full max-w-lg rounded-3xl border border-white bg-white p-5 shadow-soft sm:p-7">
+      <div className="mb-5"><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Admin access</p><h2 className="mt-1 text-2xl font-bold">Unlock the dashboard</h2><p className="mt-2 text-sm text-slate-600">Enter the administrator passcode configured by your service operator.</p></div>
+      <form onSubmit={unlockAdmin} className="space-y-3">
+        <label className="block text-sm font-semibold">Admin passcode
+          <input type="password" autoComplete="current-password" value={passcodeDraft} onChange={(event) => setPasscodeDraft(event.target.value)} required className="tap-target mt-1.5 w-full rounded-xl border border-slate-200 px-3 outline-none focus:border-leaf" />
+        </label>
+        <button type="submit" disabled={authBusy} className="tap-target w-full rounded-xl bg-leaf px-4 text-sm font-bold text-white disabled:opacity-60">{authBusy ? "Verifying…" : "Unlock Admin"}</button>
+      </form>
+      {authMessage && <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-950">{authMessage}</p>}
+    </section>;
+  }
+
   return (
     <div className="space-y-5">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-white bg-white p-3 shadow-soft sm:px-4">
+        <div><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Secure admin session</p><p className="text-xs text-slate-600">Passcode stored for this tab session</p></div>
+        <button type="button" onClick={lockAdmin} className="tap-target shrink-0 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">🔒 Lock / Logout</button>
+      </div>
       <section aria-label="Active map location" className="rounded-2xl border border-white bg-white p-3 shadow-soft sm:p-4">
         <div className="mb-2"><h2 className="text-sm font-bold">Nearby area</h2><p className="text-xs text-slate-600">{locality || (location ? "Resolving locality…" : "Set a location to load reports nearby.")}</p></div>
         <LocationControls accuracy={userAccuracy} locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => { setMapCenter(point); onSelect(point); }} />
@@ -291,7 +392,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
         <div className="safe-bottom max-h-[90dvh] w-full overflow-y-auto rounded-2xl bg-white p-3 shadow-2xl sm:max-w-lg sm:rounded-3xl sm:p-6">
           <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Close the loop</p><h2 id="proof-title" className="mt-1 text-xl font-bold">Add resolution proof</h2><p className="mt-1 text-sm text-slate-600">A photo of the completed repair is required to mark this report resolved.</p></div><button type="button" onClick={() => setResolutionOpen(false)} aria-label="Close" className="tap-target -mr-2 -mt-2 rounded-lg text-2xl">×</button></div>
           <p className="mt-4 rounded-xl bg-sand p-3 text-sm"><strong>{selected.tracking_code}</strong> · {selected.summary}</p>
-          <input ref={proofInput} type="file" accept="image/*" capture="environment" onChange={(event) => void chooseProof(event.target.files?.[0])} className="mt-4 block w-full rounded-xl border border-dashed border-slate-300 p-3 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-mint file:px-3 file:py-2 file:font-semibold file:text-leaf" />
+          <input ref={proofInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => void chooseProof(event.target.files?.[0])} className="mt-4 block w-full rounded-xl border border-dashed border-slate-300 p-3 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-mint file:px-3 file:py-2 file:font-semibold file:text-leaf" />
           {proofPhoto && <img src={proofPhoto} alt="Selected resolution proof" className="mt-3 max-h-56 w-full rounded-xl object-cover" />}
           <div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={() => setResolutionOpen(false)} className="tap-target rounded-xl border border-slate-300 text-sm font-semibold">Cancel</button><button type="button" onClick={() => void saveResolution()} disabled={!proofPhoto || savingStatus} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">{savingStatus ? "Saving…" : "Resolve with proof"}</button></div>
         </div>

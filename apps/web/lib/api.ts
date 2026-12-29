@@ -46,6 +46,13 @@ export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary
   updated_at: string;
 };
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -57,7 +64,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = payload?.detail;
-    throw new Error(typeof detail === "string" ? detail : "The civic service could not complete this request.");
+    throw new ApiError(typeof detail === "string" ? detail : "The civic service could not complete this request.", response.status);
   }
   return payload as T;
 }

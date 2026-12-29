@@ -36,7 +36,7 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `apps/api/.env` for ticket storage; `GEMINI_API_KEY` is optional. Then start the API:
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `apps/api/.env` for ticket storage, and set a private `ADMIN_PASSCODE` for the Admin dashboard and protected status/escalation actions; `GEMINI_API_KEY` is optional. Then start the API:
 
 ```powershell
 python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
@@ -74,11 +74,12 @@ Import the repository into Vercel and set the project Root Directory to `apps/we
 
 ### Render (API)
 
-Create a Python web service with Root Directory `apps/api`, Build Command `pip install -r requirements.txt`, and Start Command `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY` (optional), and `WEB_ORIGIN` set to the deployed Vercel origin. Keep the Supabase service-role key only in Render's secret environment settings, never in the browser app or repository.
+Create a Python web service with Root Directory `apps/api`, Build Command `pip install -r requirements.txt`, and Start Command `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, a private `ADMIN_PASSCODE`, `GEMINI_API_KEY` (optional), and `WEB_ORIGIN` set to the deployed Vercel origin. Keep the Supabase service-role key and admin passcode only in Render's secret environment settings, never in the browser app or repository.
 
 ### Operational notes
 
 - `POST /api/escalations/run` creates a JSON follow-up packet and marks pending tickets older than seven days as escalated. Schedule this endpoint with a trusted scheduler if automatic production runs are needed; it is also available from the admin workspace.
+- Admin passcodes are verified by `POST /api/admin/verify`; protected status and escalation requests use `X-Admin-Passcode`. Ticket creation is limited to five requests per minute per client IP and tracking lookups to 30; image uploads must be JPEG, PNG, or WebP and no larger than 5 MB.
 - `GET /api/tickets` accepts `lat`, `lng`, `radius_m`, `department`, and `jurisdiction` to scope reports by map area, department, or a substring of the reverse-geocoded area label; citizen view uses 5km and admin view uses 10km. Duplicate checks continue to use a 50m default radius.
 - Browser geolocation requires permission and a secure context (localhost or HTTPS). Nominatim is a public community service; keep lookup traffic modest and follow the OpenStreetMap usage policy.
 - Configure Supabase storage and access policies before using inline image data for sustained production traffic; data URLs are suitable for local testing, not long-term media storage.

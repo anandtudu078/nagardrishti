@@ -1,3 +1,4 @@
+import base64
 import sys
 from types import SimpleNamespace
 
@@ -125,11 +126,13 @@ def test_ticket_endpoints_require_supabase(monkeypatch):
     }).status_code == 503
     assert client.post("/api/tickets", json={
         "category": "other", "summary": "Broken public bench", "ward": "Central",
-        "latitude": 25.0, "longitude": 85.0, "photo_url": "data:image/jpeg;base64,abc",
+        "latitude": 25.0, "longitude": 85.0, "photo_url": "https://example.test/issue.jpg",
     }).status_code == 503
     assert client.post("/api/tickets/unknown/upvote", json={"voter_key": "device"}).status_code == 503
-    assert client.patch("/api/tickets/unknown/status", json={"status": "in_progress"}).status_code == 503
-    assert client.post("/api/escalations/run").status_code == 503
+    monkeypatch.setenv("ADMIN_PASSCODE", "test-admin-passcode")
+    admin_headers = {"X-Admin-Passcode": "test-admin-passcode"}
+    assert client.patch("/api/tickets/unknown/status", json={"status": "in_progress"}, headers=admin_headers).status_code == 503
+    assert client.post("/api/escalations/run", headers=admin_headers).status_code == 503
 
 
 def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
@@ -148,7 +151,7 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
 def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(monkeypatch):
     ticket = {
         "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
-        "ward": "Central", "status": "resolved", "photo_url": "issue.jpg",
+        "ward": "Central", "status": "resolved", "photo_url": "https://example.test/issue.jpg",
         "resolution_photo_url": "proof.jpg", "latitude": 25.6, "longitude": 85.1,
         "department": "Roads & Infrastructure", "jurisdiction_label": "Central, Bihar, India",
         "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-02T10:00:00+00:00",
@@ -180,9 +183,9 @@ def test_create_ticket_defaults_department_from_category_and_stores_jurisdiction
 
     response = client.post("/api/tickets", json={
         "category": category, "summary": "A civic issue to inspect", "ward": "Local area",
-        "latitude": 10.0, "longitude": 20.0, "photo_url": "issue.jpg",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
         "jurisdiction_label": "City, Region, Country",
-    })
+    }, headers={"X-Forwarded-For": f"198.51.100.{sorted(main.CATEGORIES).index(category) + 1}"})
 
     assert response.status_code == 201
     assert database.query.values["department"] == department
@@ -195,9 +198,9 @@ def test_create_ticket_accepts_department_override(monkeypatch):
 
     response = client.post("/api/tickets", json={
         "category": "pothole", "summary": "A civic issue to inspect", "ward": "Local area",
-        "latitude": 10.0, "longitude": 20.0, "photo_url": "issue.jpg",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
         "department": "General Civic Desk",
-    })
+    }, headers={"X-Forwarded-For": "198.51.100.20"})
 
     assert response.status_code == 201
     assert database.query.values["department"] == "General Civic Desk"
@@ -311,7 +314,12 @@ def test_nearby_ticket_list_requires_coordinate_pair(monkeypatch):
 
 def test_resolving_ticket_requires_proof_photo(monkeypatch):
     monkeypatch.setattr(main, "supabase", None)
-    response = client.patch("/api/tickets/unknown/status", json={"status": "resolved"})
+    monkeypatch.setenv("ADMIN_PASSCODE", "test-admin-passcode")
+    response = client.patch(
+        "/api/tickets/unknown/status",
+        json={"status": "resolved"},
+        headers={"X-Admin-Passcode": "test-admin-passcode"},
+    )
 
     assert response.status_code == 422
     assert "proof photo" in response.json()["detail"]
@@ -324,3 +332,70 @@ def test_classification_has_safe_local_fallback(monkeypatch):
     assert response.status_code == 200
     assert response.json()["category"] == "pothole"
     assert response.json()["source"] == "local"
+
+
+def test_admin_verification_and_mutations_require_configured_passcode(monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSCODE", "correct-horse-battery")
+
+    assert client.post("/api/admin/verify", json={}).status_code == 401
+    assert client.post("/api/admin/verify", json={"passcode": ""}).status_code == 401
+    assert client.post("/api/admin/verify", json={"passcode": "wrong"}).status_code == 401
+    assert client.post("/api/admin/verify", json={"passcode": "correct-horse-battery"}).json() == {"verified": True}
+    assert client.patch("/api/tickets/id/status", json={"status": "pending"}).status_code == 401
+    assert client.patch(
+        "/api/tickets/id/status",
+        json={"status": "pending"},
+        headers={"X-Admin-Passcode": "wrong"},
+    ).status_code == 401
+    assert client.post("/api/escalations/run").status_code == 401
+
+
+def test_admin_routes_fail_closed_when_passcode_is_not_configured(monkeypatch):
+    monkeypatch.delenv("ADMIN_PASSCODE", raising=False)
+
+    assert client.post("/api/admin/verify", json={"passcode": "anything"}).status_code == 401
+    assert client.patch(
+        "/api/tickets/id/status",
+        json={"status": "pending"},
+        headers={"X-Admin-Passcode": "anything"},
+    ).status_code == 401
+
+
+def test_ticket_upload_rejects_unsupported_mime_and_payload_over_5mb(monkeypatch):
+    monkeypatch.setattr(main, "supabase", InsertSupabase())
+    payload = {
+        "category": "other", "summary": "A civic issue to inspect", "ward": "Local area",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "data:image/gif;base64,Zm9v",
+    }
+    headers = {"X-Forwarded-For": "198.51.100.30"}
+    assert client.post("/api/tickets", json=payload, headers=headers).status_code == 400
+
+    oversized = base64.b64encode(b"x" * (5 * 1024 * 1024 + 1)).decode("ascii")
+    payload["photo_url"] = f"data:image/jpeg;base64,{oversized}"
+    response = client.post("/api/tickets", json=payload, headers=headers)
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Image uploads must be 5 MB or smaller."
+
+
+def test_create_ticket_is_limited_to_five_requests_per_minute(monkeypatch):
+    monkeypatch.setattr(main, "supabase", InsertSupabase())
+    headers = {"X-Forwarded-For": "198.51.100.40"}
+    payload = {
+        "category": "other", "summary": "A civic issue to inspect", "ward": "Local area",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
+    }
+
+    responses = [client.post("/api/tickets", json=payload, headers=headers) for _ in range(6)]
+
+    assert [response.status_code for response in responses] == [201, 201, 201, 201, 201, 429]
+    assert responses[-1].json()["detail"] == "Rate limit exceeded. Please try again later."
+
+
+def test_tracking_lookup_is_limited_to_thirty_requests_per_minute(monkeypatch):
+    monkeypatch.setattr(main, "supabase", TrackingSupabase(None))
+    headers = {"X-Forwarded-For": "198.51.100.50"}
+
+    responses = [client.get("/api/tickets/track/ND-FFFFFFFF", headers=headers) for _ in range(31)]
+
+    assert all(response.status_code == 404 for response in responses[:30])
+    assert responses[-1].status_code == 429

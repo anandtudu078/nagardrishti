@@ -80,6 +80,11 @@ export default function Home() {
   useEffect(() => { locateMe(false); }, [locateMe]);
 
   useEffect(() => {
+    const trackingCode = new URLSearchParams(window.location.search).get("track")?.trim();
+    if (trackingCode) openTracking(trackingCode);
+  }, [openTracking]);
+
+  useEffect(() => {
     if (!location) {
       setLocality("");
       return;

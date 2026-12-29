@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, categoryLabel, statusLabel, type TrackedTicket } from "@/lib/api";
+import ComplaintDispatch from "@/components/ComplaintDispatch";
 
 type TrackComplaintProps = {
   open: boolean;
@@ -102,6 +103,7 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
             {ticket.resolution_photo_url ? <img src={ticket.resolution_photo_url} alt="Photo proof of the resolved complaint" className="max-h-56 w-full rounded-xl bg-slate-100 object-contain" /> : <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Resolution proof photo is not available.</p>}
           </div>}
 
+          <ComplaintDispatch ticket={ticket} />
           <button type="button" onClick={() => onShowOnMap(ticket)} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">Jump to map pin</button>
           <button type="button" onClick={() => void lookup(trackingCode)} disabled={loading} className="tap-target w-full rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700">Refresh status</button>
         </article>}
