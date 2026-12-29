@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { api, categoryLabel, type Category, type Ticket } from "@/lib/api";
+import { api, categoryLabel, departmentForCategory, DEPARTMENTS, type Category, type Department, type Ticket } from "@/lib/api";
 import LocationControls from "@/components/LocationControls";
 import type { Coordinate } from "@/lib/location";
 
@@ -68,6 +68,8 @@ function voterKey(): string {
 
 export default function CitizenIntake({ location, userLocation, userAccuracy, locality, locationError, locating, onLocate, onSelect, onLocationChange, onTrackStatus }: CitizenIntakeProps) {
   const [category, setCategory] = useState<Category>("pothole");
+  const [department, setDepartment] = useState<Department>(departmentForCategory("pothole"));
+  const [departmentManuallySelected, setDepartmentManuallySelected] = useState(false);
   const [summary, setSummary] = useState("");
   const [ward, setWard] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
@@ -79,6 +81,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
   const [checkedLocation, setCheckedLocation] = useState<Coordinate | null>(null);
   const [allowDuplicate, setAllowDuplicate] = useState(false);
   const [trackingCode, setTrackingCode] = useState<string | null>(null);
+  const [submittedTicket, setSubmittedTicket] = useState<Ticket | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [voiceActive, setVoiceActive] = useState(false);
@@ -179,6 +182,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
         method: "POST", body: JSON.stringify({ photo_url: photo, description: summary }),
       });
       setCategory(result.category);
+      if (!departmentManuallySelected) setDepartment(departmentForCategory(result.category));
       if (!summary.trim()) setSummary(result.summary);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Photo tagging is unavailable.");
@@ -250,11 +254,13 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
     if (matches.length && !allowDuplicate) return setMessage("Upvote the existing report or choose to continue with a new ticket.");
     setBusy(true); setMessage("");
     try {
+      const jurisdictionLabel = locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" ? locality.trim() : null;
       const ticket = await api<Ticket>("/api/tickets", {
         method: "POST",
-        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), latitude: finalLocation[0], longitude: finalLocation[1], photo_url: photo }),
+        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), department, jurisdiction_label: jurisdictionLabel, latitude: finalLocation[0], longitude: finalLocation[1], photo_url: photo }),
       });
       setTrackingCode(ticket.tracking_code);
+      setSubmittedTicket(ticket);
       setNearbyTickets((current) => [ticket, ...current.filter((item) => item.id !== ticket.id)]);
       setSummary(""); setPhoto(null); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setStep(3);
       setMessage("Your report is in. Keep this tracking ID to follow its progress.");
@@ -350,6 +356,10 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
             <p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Report received</p>
             <h3 className="mt-2 text-lg font-bold">Your tracking ID</h3>
             <p className="mt-3 rounded-xl bg-mint px-4 py-3 font-mono text-lg font-bold text-leaf">{trackingCode}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <span className="rounded-full border border-leaf/20 bg-mint px-3 py-1.5 text-xs font-bold text-leaf">{submittedTicket?.department ?? department}</span>
+              {(submittedTicket?.jurisdiction_label || (locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" ? locality : "")) && <span className="rounded-full border border-slate-200 bg-sand px-3 py-1.5 text-xs font-semibold text-slate-700">{submittedTicket?.jurisdiction_label || locality}</span>}
+            </div>
             <p className="mt-3 text-sm text-slate-600">Save this number to follow your report and share the card with neighbors.</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" onClick={() => void copyTrackingCode()} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">Copy code</button>
@@ -357,7 +367,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <button type="button" onClick={() => void exportCard()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share / copy card</button>
               <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
             </div>
-            <button type="button" onClick={() => { setTrackingCode(null); setStep(1); setPhoto(null); setSummary(""); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Report another issue</button>
+            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Report another issue</button>
           </div> : <>
             <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
               {[
@@ -388,8 +398,13 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
                 <input value={ward} onChange={(event) => { setLocalityEdited(true); setWard(event.target.value); }} required maxLength={80} placeholder="Filled from the selected location" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
               </label>
               <label className="block text-sm font-semibold">Issue category
-                <select value={category} onChange={(event) => { setCategory(event.target.value as Category); setChecked(false); setCheckedLocation(null); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                <select value={category} onChange={(event) => { const nextCategory = event.target.value as Category; setCategory(nextCategory); if (!departmentManuallySelected) setDepartment(departmentForCategory(nextCategory)); setChecked(false); setCheckedLocation(null); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
                   {categories.map((item) => <option key={item} value={item}>{categoryLabel(item)}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-semibold">Send to Department
+                <select value={department} onChange={(event) => { setDepartment(event.target.value as Department); setDepartmentManuallySelected(true); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                  {DEPARTMENTS.map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
               <label className="block text-sm font-semibold">Describe the issue
@@ -410,7 +425,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
             </div>}
 
             {step === 3 && <div className="space-y-3">
-              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">{ward || locality || "Locality not set"}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p></div>
+              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">{ward || locality || "Locality not set"}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full border border-leaf/20 bg-white px-3 py-1 text-xs font-bold text-leaf">{department}</span>{locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" && <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">{locality}</span>}</div></div>
               <button type="button" onClick={findMatches} disabled={busy} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">{busy ? "Checking nearby…" : "Check reports within 50m"}</button>
               {busy && !checked && <div aria-label="Checking reports" className="animate-pulse space-y-2 rounded-2xl bg-sand p-4"><div className="h-3 w-2/3 rounded bg-slate-200" /><div className="h-3 w-full rounded bg-slate-200" /><div className="h-9 w-1/2 rounded bg-slate-200" /></div>}
               {matches.length > 0 && (() => {

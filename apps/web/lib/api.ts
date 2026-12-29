@@ -1,5 +1,26 @@
 export type Category = "pothole" | "garbage" | "streetlight" | "water" | "drainage" | "other";
+export const DEPARTMENTS = [
+  "Roads & Infrastructure",
+  "Sanitation & Waste Management",
+  "Street Lighting & Electrical",
+  "Water Supply & Utilities",
+  "Drainage & Stormwater",
+  "General Civic Desk",
+] as const;
+export type Department = (typeof DEPARTMENTS)[number];
 export type TicketStatus = "pending" | "in_progress" | "escalated" | "resolved";
+
+export function departmentForCategory(category: Category): Department {
+  const departments: Record<Category, Department> = {
+    pothole: "Roads & Infrastructure",
+    garbage: "Sanitation & Waste Management",
+    streetlight: "Street Lighting & Electrical",
+    water: "Water Supply & Utilities",
+    drainage: "Drainage & Stormwater",
+    other: "General Civic Desk",
+  };
+  return departments[category];
+}
 
 export type Ticket = {
   id: string;
@@ -7,6 +28,8 @@ export type Ticket = {
   category: Category;
   summary: string;
   ward: string;
+  department: Department;
+  jurisdiction_label: string | null;
   status: TicketStatus;
   latitude: number;
   longitude: number;
@@ -19,7 +42,7 @@ export type Ticket = {
   distance_m?: number;
 };
 
-export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary" | "ward" | "status" | "photo_url" | "resolution_photo_url" | "latitude" | "longitude" | "created_at"> & {
+export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary" | "ward" | "department" | "jurisdiction_label" | "status" | "photo_url" | "resolution_photo_url" | "latitude" | "longitude" | "created_at"> & {
   updated_at: string;
 };
 

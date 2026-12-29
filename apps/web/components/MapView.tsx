@@ -142,6 +142,10 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
             <strong>{ticket.tracking_code}</strong>
             <div>{ticket.summary}</div>
             <small>{ticket.category} · {ticket.status.replace("_", " ")}</small>
+            <div className="mt-1 flex flex-wrap gap-1">
+              <span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900">{ticket.department}</span>
+              {ticket.jurisdiction_label && <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{ticket.jurisdiction_label}</span>}
+            </div>
           </Popup>
         </Marker>
       ))}

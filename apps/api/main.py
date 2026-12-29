@@ -18,14 +18,30 @@ from pydantic import BaseModel, Field
 load_dotenv()
 
 Category = Literal["pothole", "garbage", "streetlight", "water", "drainage", "other"]
+Department = Literal[
+    "Roads & Infrastructure",
+    "Sanitation & Waste Management",
+    "Street Lighting & Electrical",
+    "Water Supply & Utilities",
+    "Drainage & Stormwater",
+    "General Civic Desk",
+]
 TicketStatus = Literal["pending", "in_progress", "escalated", "resolved"]
 CATEGORIES = {"pothole", "garbage", "streetlight", "water", "drainage", "other"}
+DEPARTMENT_BY_CATEGORY: dict[Category, Department] = {
+    "pothole": "Roads & Infrastructure",
+    "garbage": "Sanitation & Waste Management",
+    "streetlight": "Street Lighting & Electrical",
+    "water": "Water Supply & Utilities",
+    "drainage": "Drainage & Stormwater",
+    "other": "General Civic Desk",
+}
 TICKET_FIELDS = (
-    "id,tracking_code,category,summary,ward,status,latitude,longitude,photo_url,"
+    "id,tracking_code,category,summary,ward,department,jurisdiction_label,status,latitude,longitude,photo_url,"
     "resolution_photo_url,upvote_count,created_at,escalated_at,resolved_at"
 )
 TRACKING_FIELDS = (
-    "tracking_code,category,summary,ward,status,photo_url,resolution_photo_url,"
+    "tracking_code,category,summary,ward,department,jurisdiction_label,status,photo_url,resolution_photo_url,"
     "latitude,longitude,created_at,updated_at"
 )
 logger = logging.getLogger(__name__)
@@ -51,6 +67,8 @@ class TicketCreate(BaseModel):
     category: Category
     summary: str = Field(min_length=5, max_length=500)
     ward: str = Field(min_length=1, max_length=80)
+    department: Department | None = None
+    jurisdiction_label: str | None = Field(default=None, max_length=200)
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     photo_url: str = Field(min_length=1, max_length=2_000_000)
@@ -175,6 +193,8 @@ def list_tickets(
     ward: str | None = Query(default=None),
     category: Category | None = Query(default=None),
     status: TicketStatus | None = Query(default=None),
+    department: Department | None = Query(default=None),
+    jurisdiction: str | None = Query(default=None, min_length=1, max_length=200),
     lat: float | None = Query(default=None, ge=-90, le=90),
     lng: float | None = Query(default=None, ge=-180, le=180),
     radius_m: float = Query(default=5000, gt=0, le=50000),
@@ -195,6 +215,11 @@ def list_tickets(
         rows = [row for row in rows if row["category"] == category]
     if status:
         rows = [row for row in rows if row["status"] == status]
+    if department:
+        rows = [row for row in rows if (row.get("department") or "").casefold() == department.casefold()]
+    if jurisdiction:
+        needle = jurisdiction.strip().casefold()
+        rows = [row for row in rows if needle in (row.get("jurisdiction_label") or "").casefold()]
     return rows
 
 
@@ -304,6 +329,8 @@ def create_ticket(request: TicketCreate) -> dict[str, Any]:
         "category": request.category,
         "summary": request.summary.strip(),
         "ward": request.ward.strip(),
+        "department": request.department or DEPARTMENT_BY_CATEGORY[request.category],
+        "jurisdiction_label": (request.jurisdiction_label.strip() or None) if request.jurisdiction_label else None,
         "status": "pending",
         "latitude": request.latitude,
         "longitude": request.longitude,

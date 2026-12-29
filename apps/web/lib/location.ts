@@ -23,7 +23,8 @@ export function localityLabel(address?: Record<string, string>, fallback = ""): 
   const neighbourhood = address.neighbourhood || address.suburb || address.city_district || address.quarter || address.hamlet || address.village;
   const city = address.city || address.town || address.municipality || address.county;
   const state = address.state;
-  const parts = [neighbourhood || city, city && city !== neighbourhood ? city : "", state];
+  const country = address.country;
+  const parts = [neighbourhood || city, city && city !== neighbourhood ? city : "", state, country];
   const label = parts.filter((part, index) => part && parts.findIndex((value) => value?.toLocaleLowerCase() === part.toLocaleLowerCase()) === index);
   return label.join(", ") || fallback;
 }

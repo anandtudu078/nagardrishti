@@ -1,6 +1,7 @@
 import sys
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 from apps.api import main
@@ -93,6 +94,27 @@ class TrackingSupabase:
         return self.query
 
 
+class InsertTable:
+    def __init__(self):
+        self.values = None
+
+    def insert(self, values):
+        self.values = values
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=[self.values])
+
+
+class InsertSupabase:
+    def __init__(self):
+        self.query = InsertTable()
+
+    def table(self, name):
+        assert name == "tickets"
+        return self.query
+
+
 def test_ticket_endpoints_require_supabase(monkeypatch):
     monkeypatch.setattr(main, "supabase", None)
 
@@ -128,6 +150,7 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
         "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
         "ward": "Central", "status": "resolved", "photo_url": "issue.jpg",
         "resolution_photo_url": "proof.jpg", "latitude": 25.6, "longitude": 85.1,
+        "department": "Roads & Infrastructure", "jurisdiction_label": "Central, Bihar, India",
         "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-02T10:00:00+00:00",
     }
     database = TrackingSupabase(ticket)
@@ -139,6 +162,59 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
     assert response.json() == ticket
     assert database.query.lookup == ("tracking_code", "nd-a1b2c3d4")
     assert "updated_at" in database.query.fields
+    assert "department" in database.query.fields
+    assert "jurisdiction_label" in database.query.fields
+
+
+@pytest.mark.parametrize(("category", "department"), [
+    ("pothole", "Roads & Infrastructure"),
+    ("garbage", "Sanitation & Waste Management"),
+    ("streetlight", "Street Lighting & Electrical"),
+    ("water", "Water Supply & Utilities"),
+    ("drainage", "Drainage & Stormwater"),
+    ("other", "General Civic Desk"),
+])
+def test_create_ticket_defaults_department_from_category_and_stores_jurisdiction(monkeypatch, category, department):
+    database = InsertSupabase()
+    monkeypatch.setattr(main, "supabase", database)
+
+    response = client.post("/api/tickets", json={
+        "category": category, "summary": "A civic issue to inspect", "ward": "Local area",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "issue.jpg",
+        "jurisdiction_label": "City, Region, Country",
+    })
+
+    assert response.status_code == 201
+    assert database.query.values["department"] == department
+    assert database.query.values["jurisdiction_label"] == "City, Region, Country"
+
+
+def test_create_ticket_accepts_department_override(monkeypatch):
+    database = InsertSupabase()
+    monkeypatch.setattr(main, "supabase", database)
+
+    response = client.post("/api/tickets", json={
+        "category": "pothole", "summary": "A civic issue to inspect", "ward": "Local area",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "issue.jpg",
+        "department": "General Civic Desk",
+    })
+
+    assert response.status_code == 201
+    assert database.query.values["department"] == "General Civic Desk"
+
+
+def test_ticket_list_filters_by_department_and_jurisdiction(monkeypatch):
+    rows = [
+        {"id": "match", "department": "Water Supply & Utilities", "jurisdiction_label": "Springfield, Illinois, United States"},
+        {"id": "other-department", "department": "Roads & Infrastructure", "jurisdiction_label": "Springfield, Illinois, United States"},
+        {"id": "other-area", "department": "Water Supply & Utilities", "jurisdiction_label": "Springfield, Oregon, United States"},
+    ]
+    monkeypatch.setattr(main, "supabase", RpcUnavailableSupabase(rows))
+
+    response = client.get("/api/tickets?department=Water%20Supply%20%26%20Utilities&jurisdiction=Illinois")
+
+    assert response.status_code == 200
+    assert [ticket["id"] for ticket in response.json()] == ["match"]
 
 
 def test_track_ticket_lookup_returns_404_when_missing(monkeypatch):

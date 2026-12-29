@@ -85,6 +85,10 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
             </div>
             <p className="mt-2 text-sm text-slate-700">{ticket.summary}</p>
             <p className="mt-2 text-xs text-slate-600">{ticket.ward}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <span className="rounded-full border border-leaf/20 bg-white px-3 py-1.5 text-xs font-bold text-leaf">{ticket.department}</span>
+              {ticket.jurisdiction_label && <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">{ticket.jurisdiction_label}</span>}
+            </div>
             <p className="mt-3 text-[11px] text-slate-500">Last updated {new Date(ticket.updated_at).toLocaleString()}</p>
           </div>
 

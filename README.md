@@ -19,7 +19,7 @@ Without Supabase configuration, the API reports ticket services as unavailable a
 
 ## Database setup
 
-Apply `supabase/migrations/001_init_nagardrishti.sql` to your Supabase project's SQL Editor. It enables PostGIS, stores coordinates as `GEOGRAPHY(POINT, 4326)`, creates the GIST index and `find_nearby_tickets` RPC, and enforces proof photos on resolved tickets. API requests perform the default duplicate lookup within 50 meters.
+Apply all SQL files in `supabase/migrations` to your Supabase project's SQL Editor in numeric order. They enable PostGIS, store coordinates as `GEOGRAPHY(POINT, 4326)`, create the GIST index and nearby-ticket RPC, enforce proof photos on resolved tickets, and add department and jurisdiction metadata to new and existing tickets. API requests perform the default duplicate lookup within 50 meters.
 
 No demo tickets are seeded. Use the citizen intake or the API to create real reports after configuring Supabase.
 
@@ -79,7 +79,7 @@ Create a Python web service with Root Directory `apps/api`, Build Command `pip i
 ### Operational notes
 
 - `POST /api/escalations/run` creates a JSON follow-up packet and marks pending tickets older than seven days as escalated. Schedule this endpoint with a trusted scheduler if automatic production runs are needed; it is also available from the admin workspace.
-- `GET /api/tickets` accepts `lat`, `lng`, and `radius_m` to fetch reports near the active map location; citizen view uses 5km and admin view uses 10km. Duplicate checks continue to use a 50m default radius.
+- `GET /api/tickets` accepts `lat`, `lng`, `radius_m`, `department`, and `jurisdiction` to scope reports by map area, department, or a substring of the reverse-geocoded area label; citizen view uses 5km and admin view uses 10km. Duplicate checks continue to use a 50m default radius.
 - Browser geolocation requires permission and a secure context (localhost or HTTPS). Nominatim is a public community service; keep lookup traffic modest and follow the OpenStreetMap usage policy.
 - Configure Supabase storage and access policies before using inline image data for sustained production traffic; data URLs are suitable for local testing, not long-term media storage.
 - Voice input uses the browser Web Speech API when available. It degrades to a typed note if the browser lacks support or microphone permission.

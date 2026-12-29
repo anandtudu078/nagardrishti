@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, categoryLabel, statusLabel, type Ticket, type TicketStatus } from "@/lib/api";
+import { api, categoryLabel, DEPARTMENTS, statusLabel, type Department, type Ticket, type TicketStatus } from "@/lib/api";
 import LocationControls from "@/components/LocationControls";
 import type { Coordinate } from "@/lib/location";
 
@@ -63,6 +63,8 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [mapCenter, setMapCenter] = useState<Coordinate | null>(location);
   const [ward, setWard] = useState("all");
+  const [department, setDepartment] = useState<Department | "all">("all");
+  const [jurisdiction, setJurisdiction] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -98,6 +100,8 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
       search.set("lng", String(center[1]));
       search.set("radius_m", "10000");
       if (ward !== "all") search.set("ward", ward);
+      if (department !== "all") search.set("department", department);
+      if (jurisdiction.trim()) search.set("jurisdiction", jurisdiction.trim());
       const rows = await api<Ticket[]>(`/api/tickets?${search}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setTickets(rows);
@@ -110,7 +114,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
     finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [ward, location, mapCenter]);
+  }, [ward, department, jurisdiction, location, mapCenter]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void refresh(), 350);
@@ -205,6 +209,17 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
             <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Nearby issue map</h2><p className="text-xs text-slate-600">{locality || "Choose a location"} · color shows ticket status.</p></div>
               <select aria-label="Filter by ward" value={ward} onChange={(event) => setWard(event.target.value)} className="tap-target max-w-36 rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold sm:max-w-none"><option value="all">All wards</option>{wards.map((item) => <option key={item}>{item}</option>)}</select>
             </div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="block text-xs font-semibold text-slate-700">Department
+                <select aria-label="Filter by department" value={department} onChange={(event) => setDepartment(event.target.value as Department | "all")} className="tap-target mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold">
+                  <option value="all">All departments</option>
+                  {DEPARTMENTS.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">Area / jurisdiction
+                <input aria-label="Filter by area or jurisdiction" value={jurisdiction} onChange={(event) => setJurisdiction(event.target.value)} placeholder="Search city, region, or country" className="tap-target mt-1 w-full rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-leaf" />
+              </label>
+            </div>
             <div role="group" aria-label="Filter tickets" className="mt-3 -mx-1 overflow-x-auto overscroll-x-contain px-1 pb-1">
               <div className="flex w-max min-w-full gap-2">
                 {quickFilters.map((filter) => <button key={filter.key} type="button" aria-pressed={quickFilter === filter.key} onClick={() => setQuickFilter(filter.key)} className={`tap-target shrink-0 rounded-full border px-4 text-sm font-bold ${quickFilter === filter.key ? "border-leaf bg-leaf text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-sand"}`}>{filter.label}</button>)}
@@ -242,6 +257,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
                       <span className="mt-1 block line-clamp-2 text-sm">{ticket.summary}</span>
                     </button>
                     <p className="mt-1 truncate text-[11px] text-slate-700">{categoryLabel(ticket.category)} · {ticket.ward} · ▲ {ticket.upvote_count}</p>
+                    <div className="mt-1 flex flex-wrap gap-1"><span className="rounded-full bg-mint px-2 py-1 text-[10px] font-semibold text-leaf">{ticket.department}</span>{ticket.jurisdiction_label && <span className="rounded-full bg-sand px-2 py-1 text-[10px] font-semibold text-slate-700">{ticket.jurisdiction_label}</span>}</div>
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -262,6 +278,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
         <div className="safe-bottom max-h-[88dvh] w-full overflow-y-auto rounded-2xl bg-white p-3 shadow-2xl sm:max-h-[85dvh] sm:max-w-xl sm:rounded-3xl sm:p-6">
           <div className="flex items-start justify-between gap-3"><div><p className="font-mono text-xs font-bold text-leaf">{selected.tracking_code}</p><h2 id="ticket-detail-title" className="mt-1 text-lg font-bold">{selected.summary}</h2></div><button type="button" onClick={() => setDetailOpen(false)} aria-label="Close ticket details" className="tap-target -mr-2 -mt-2 grid place-items-center rounded-xl text-2xl text-slate-600">×</button></div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-700">{categoryLabel(selected.category)} · {selected.ward} · {daysOpen(selected.created_at)} days old · {selected.upvote_count} upvotes</p><StatusBadge status={selected.status} /></div>
+          <div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full bg-mint px-3 py-1.5 text-xs font-bold text-leaf">{selected.department}</span>{selected.jurisdiction_label && <span className="rounded-full bg-sand px-3 py-1.5 text-xs font-semibold text-slate-700">{selected.jurisdiction_label}</span>}</div>
           <img src={selected.photo_url} alt="Reported civic issue" className="mt-4 max-h-64 w-full rounded-xl bg-sand object-contain" />
           {selected.resolution_photo_url && <div className="mt-3"><p className="mb-1 text-xs font-bold text-emerald-950">Resolution proof</p><img src={selected.resolution_photo_url} alt="Proof that the issue was resolved" className="max-h-64 w-full rounded-xl object-contain" /></div>}
           <label className="mt-4 block text-sm font-semibold">Update status
