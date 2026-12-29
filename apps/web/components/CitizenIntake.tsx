@@ -83,8 +83,6 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
   const [message, setMessage] = useState("");
   const [voiceActive, setVoiceActive] = useState(false);
   const [step, setStep] = useState(1);
-  const [drawerOpen, setDrawerOpen] = useState(true);
-  const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [mapCenter, setMapCenter] = useState<Coordinate | null>(location);
   const [localityEdited, setLocalityEdited] = useState(false);
   const activeLocation = useRef(location);
@@ -321,38 +319,30 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
   }
 
   return (
-    <section className="citizen-workspace relative isolate -mx-4 h-[100dvh] w-full overflow-hidden max-sm:mx-0 sm:mx-0 sm:h-[calc(100dvh-11rem)] sm:min-h-[590px] lg:grid lg:grid-cols-[minmax(350px,.84fr)_minmax(0,1.16fr)] lg:gap-5 lg:overflow-visible">
-      <div className="absolute inset-0 overflow-hidden border-y border-slate-200 bg-slate-100 sm:rounded-3xl sm:border lg:relative lg:col-start-2 lg:row-start-1 lg:min-h-0">
+    <section className="citizen-workspace relative isolate mx-auto flex w-full min-w-0 flex-col gap-4 overflow-x-hidden sm:gap-5 lg:grid lg:min-h-[calc(100dvh-160px)] lg:grid-cols-[minmax(350px,400px)_minmax(0,1fr)] lg:gap-5">
+      <div className="relative h-[50dvh] min-h-[320px] w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 lg:col-start-2 lg:row-start-1 lg:h-full lg:min-h-[calc(100dvh-160px)]">
         <MapView
           tickets={nearbyTickets}
           location={location}
           userLocation={userLocation}
           userAccuracy={userAccuracy}
-          resizeKey={`${drawerOpen}-${drawerExpanded}`}
           onPick={(point) => { commitLocation(point, onLocationChange); setMessage("Map pin updated. Locality is being refreshed."); }}
           onMapMove={setMapCenter}
         />
         {location && !nearbyLoading && !nearbyError && nearbyTickets.length === 0 && <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 w-[min(90%,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">No issues reported in this area yet. Be the first to report.</div>}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[calc(100%-1.5rem)]">
+          <span className="pointer-events-auto inline-flex min-h-9 max-w-full items-center gap-2 rounded-full border border-white/80 bg-white/95 px-3 py-1.5 text-xs font-bold text-ink shadow-soft backdrop-blur">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-600" /> <span className="truncate">{locality || (location ? "Resolving locality…" : "Choose a location")} · Community map</span>
+          </span>
+        </div>
       </div>
 
-      <div className="pointer-events-none absolute left-1/2 top-[calc(env(safe-area-inset-top)+4.65rem)] z-10 -translate-x-1/2 sm:top-4 sm:left-auto sm:right-4 sm:translate-x-0">
-        <span className="pointer-events-auto inline-flex min-h-9 max-w-[90vw] items-center gap-2 whitespace-nowrap rounded-full border border-white/80 bg-white/95 px-3 py-1.5 text-xs font-bold text-ink shadow-soft backdrop-blur">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-600" /> <span className="truncate">{locality || (location ? "Resolving locality…" : "Choose a location")} · Community map</span>
-        </span>
-      </div>
-
-      {!drawerOpen && <button type="button" onClick={() => setDrawerOpen(true)} className="tap-target absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 rounded-full bg-leaf px-5 font-bold text-white shadow-xl sm:bottom-5">Open report intake</button>}
-
-      {drawerOpen && <div className={`absolute inset-x-0 bottom-0 z-20 overflow-y-auto rounded-t-[1.75rem] border border-white bg-white shadow-2xl safe-bottom ${drawerExpanded ? "max-h-[78dvh]" : "max-h-[48dvh]"} sm:inset-y-3 sm:left-3 sm:right-auto sm:max-h-none sm:w-[min(430px,calc(100%-1.5rem))] sm:rounded-3xl sm:border-slate-200 sm:shadow-soft lg:relative lg:inset-auto lg:col-start-1 lg:row-start-1 lg:w-auto lg:min-h-0 lg:overflow-hidden`}>
-        <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4 sm:p-5 lg:h-full lg:max-w-none lg:overflow-y-auto">
+      <div className="w-full min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-soft lg:col-start-1 lg:row-start-1 lg:h-full lg:min-h-0">
+        <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-5 sm:p-6 lg:h-full lg:max-w-none lg:overflow-y-auto">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">Citizen report · {locality || "Choose a locality"}</p>
               <h2 className="mt-1 text-xl font-bold sm:text-2xl">What needs attention?</h2>
-            </div>
-            <div className="flex">
-              <button type="button" onClick={() => setDrawerExpanded((expanded) => !expanded)} aria-label={drawerExpanded ? "Shrink intake sheet" : "Expand intake sheet"} aria-expanded={drawerExpanded} className="tap-target -mr-1 -mt-1 grid place-items-center rounded-xl text-xl text-slate-600 hover:bg-sand sm:hidden">{drawerExpanded ? "⌄" : "⌃"}</button>
-              <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Collapse intake drawer" className="tap-target -mr-1 -mt-1 grid place-items-center rounded-xl text-xl text-slate-600 hover:bg-sand lg:hidden">⌄</button>
             </div>
           </div>
 
@@ -383,9 +373,9 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <div><h3 className="text-sm font-bold">Take a photo or choose one</h3><p className="mt-1 text-xs text-slate-600">A clear photo helps teams understand the issue. Required to submit.</p></div>
               <input ref={cameraInput} type="file" accept="image/*" capture="environment" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
               <input ref={galleryInput} type="file" accept="image/*" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => cameraInput.current?.click()} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">📷 Take photo</button>
-                <button type="button" onClick={() => galleryInput.current?.click()} className="tap-target rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">▧ Choose photo</button>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                <button type="button" onClick={() => cameraInput.current?.click()} className="tap-target w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white">📷 Take photo</button>
+                <button type="button" onClick={() => galleryInput.current?.click()} className="tap-target w-full rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">▧ Choose photo</button>
               </div>
               {photo ? <img src={photo} alt="Selected civic issue" className="max-h-44 w-full rounded-xl object-cover" /> : <div className="grid min-h-28 place-items-center rounded-xl border border-dashed border-slate-300 bg-sand text-sm text-slate-500">Your issue photo preview appears here</div>}
               <button type="button" disabled={!photo} onClick={() => setStep(2)} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white">Continue to location <span aria-hidden="true">→</span></button>
@@ -405,11 +395,11 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <label className="block text-sm font-semibold">Describe the issue
                 <textarea value={summary} onChange={(event) => setSummary(event.target.value)} rows={3} maxLength={500} placeholder="What happened, and where should the team look?" className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 px-3 py-2.5 font-normal outline-none focus:border-leaf" />
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={recordVoice} aria-pressed={voiceActive} className={`tap-target rounded-xl border px-3 text-sm font-bold ${voiceActive ? "border-rose-700 bg-rose-50 text-rose-800" : "border-slate-200 text-ink hover:bg-sand"}`}>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                <button type="button" onClick={recordVoice} aria-pressed={voiceActive} className={`tap-target w-full rounded-xl border px-3 text-sm font-bold ${voiceActive ? "border-rose-700 bg-rose-50 text-rose-800" : "border-slate-200 text-ink hover:bg-sand"}`}>
                   {voiceActive ? <><span className="mr-1 inline-block h-2 w-2 animate-pulse rounded-full bg-rose-700" /> Listening…</> : "🎙 Add voice note"}
                 </button>
-                <button type="button" onClick={classifyPhoto} disabled={!photo || busy} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink hover:bg-sand">{busy ? "Tagging…" : "✨ Tag from photo"}</button>
+                <button type="button" onClick={classifyPhoto} disabled={!photo || busy} className="tap-target w-full rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink hover:bg-sand">{busy ? "Tagging…" : "✨ Tag from photo"}</button>
               </div>
               <p className="text-[11px] text-slate-500">Voice text is editable above. If voice is unavailable, type your note.</p>
               <div className="flex items-center justify-between gap-2 rounded-xl bg-sand p-3">
@@ -440,7 +430,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
             {step > 1 && <button type="button" onClick={() => setStep((current) => current - 1)} className="tap-target w-full rounded-xl border border-slate-200 text-sm font-semibold text-slate-700">← Back</button>}
           </>}
         </form>
-      </div>}
+      </div>
 
       {message && <div role="status" aria-live="polite" className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-[1200] mx-auto max-w-lg rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-ink shadow-xl sm:bottom-5">{message}</div>}
     </section>

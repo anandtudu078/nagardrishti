@@ -232,8 +232,23 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
 
           <div className="rounded-3xl border border-white bg-white p-5 shadow-soft">
             <div className="flex items-center justify-between gap-2"><div><h2 className="text-lg font-bold">Ticket inspection</h2><p className="text-xs text-slate-600">Select a report to review details.</p></div><button onClick={() => void refresh()} className="tap-target rounded-lg border border-slate-300 px-3 text-xs font-semibold">Refresh</button></div>
-            <div className="mt-4 max-h-52 space-y-2 overflow-auto">
-              {visibleTickets.map((ticket) => <button key={ticket.id} onClick={() => { setSelectedId(ticket.id); setDetailOpen(true); }} className={`w-full rounded-xl border p-3 text-left ${selectedId === ticket.id ? "border-leaf bg-mint/60" : "border-slate-200 hover:bg-sand"}`}><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-bold text-leaf">{ticket.tracking_code}</span><span className="text-xs font-semibold text-slate-700">▲ {ticket.upvote_count}</span></div><p className="mt-1 line-clamp-2 text-sm">{ticket.summary}</p><div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] text-slate-700">{categoryLabel(ticket.category)} · {ticket.ward}</span><StatusBadge status={ticket.status} /></div></button>)}
+            <div className="mt-4 grid max-h-[28rem] grid-cols-1 gap-2 overflow-auto sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+              {visibleTickets.map((ticket) => <article key={ticket.id} className={`min-w-0 rounded-xl border p-3 ${selectedId === ticket.id ? "border-leaf bg-mint/60" : "border-slate-200 bg-white"}`}>
+                <div className="flex min-w-0 items-start gap-3">
+                  {ticket.photo_url ? <img src={ticket.photo_url} alt="" className="h-16 w-16 shrink-0 rounded-lg bg-sand object-cover" /> : <div aria-hidden="true" className="grid h-16 w-16 shrink-0 place-items-center rounded-lg bg-sand text-xs text-slate-500">No photo</div>}
+                  <div className="min-w-0 flex-1">
+                    <button type="button" onClick={() => { setSelectedId(ticket.id); setDetailOpen(true); }} className="block w-full text-left">
+                      <span className="block truncate text-xs font-bold text-leaf">{ticket.tracking_code}</span>
+                      <span className="mt-1 block line-clamp-2 text-sm">{ticket.summary}</span>
+                    </button>
+                    <p className="mt-1 truncate text-[11px] text-slate-700">{categoryLabel(ticket.category)} · {ticket.ward} · ▲ {ticket.upvote_count}</p>
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <StatusBadge status={ticket.status} />
+                  <button type="button" onClick={() => { setSelectedId(ticket.id); setDetailOpen(true); }} className="tap-target rounded-lg border border-leaf px-3 text-xs font-bold text-leaf">Update status</button>
+                </div>
+              </article>)}
               {!visibleTickets.length && !loading && <p className="rounded-xl bg-sand p-3 text-sm text-slate-700">{ticketsError ? "Could not load nearby reports. Check the connection and refresh." : tickets.length ? "No tickets match this filter." : location ? "No issues reported in this area yet. Be the first to report." : "Choose a location to see nearby issues."}</p>}
               {loading && <div aria-label="Loading tickets" className="animate-pulse space-y-2 p-2"><div className="h-16 rounded-xl bg-slate-100" /><div className="h-16 rounded-xl bg-slate-100" /></div>}
             </div>
@@ -243,8 +258,8 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
 
       {notice && <p role="status" aria-live="polite" className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-[1200] mx-auto max-w-lg rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-ink shadow-xl">{notice}</p>}
 
-      {detailOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="ticket-detail-title" className="fixed inset-0 z-[800] flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4">
-        <div className="safe-bottom max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-4 shadow-2xl sm:max-h-[85dvh] sm:max-w-xl sm:rounded-3xl sm:p-6">
+      {detailOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="ticket-detail-title" className="fixed inset-0 z-[800] flex items-end justify-center bg-ink/60 p-3 sm:items-center sm:p-6">
+        <div className="safe-bottom max-h-[88dvh] w-full overflow-y-auto rounded-2xl bg-white p-3 shadow-2xl sm:max-h-[85dvh] sm:max-w-xl sm:rounded-3xl sm:p-6">
           <div className="flex items-start justify-between gap-3"><div><p className="font-mono text-xs font-bold text-leaf">{selected.tracking_code}</p><h2 id="ticket-detail-title" className="mt-1 text-lg font-bold">{selected.summary}</h2></div><button type="button" onClick={() => setDetailOpen(false)} aria-label="Close ticket details" className="tap-target -mr-2 -mt-2 grid place-items-center rounded-xl text-2xl text-slate-600">×</button></div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-700">{categoryLabel(selected.category)} · {selected.ward} · {daysOpen(selected.created_at)} days old · {selected.upvote_count} upvotes</p><StatusBadge status={selected.status} /></div>
           <img src={selected.photo_url} alt="Reported civic issue" className="mt-4 max-h-64 w-full rounded-xl bg-sand object-contain" />
@@ -255,8 +270,8 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
         </div>
       </div>}
 
-      {resolutionOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="proof-title" className="fixed inset-0 z-[1000] grid place-items-end bg-ink/60 p-0 sm:place-items-center sm:p-4">
-        <div className="safe-bottom max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:max-w-lg sm:rounded-3xl sm:p-7">
+      {resolutionOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="proof-title" className="fixed inset-0 z-[1000] grid place-items-end bg-ink/60 p-3 sm:place-items-center sm:p-6">
+        <div className="safe-bottom max-h-[90dvh] w-full overflow-y-auto rounded-2xl bg-white p-3 shadow-2xl sm:max-w-lg sm:rounded-3xl sm:p-6">
           <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Close the loop</p><h2 id="proof-title" className="mt-1 text-xl font-bold">Add resolution proof</h2><p className="mt-1 text-sm text-slate-600">A photo of the completed repair is required to mark this report resolved.</p></div><button type="button" onClick={() => setResolutionOpen(false)} aria-label="Close" className="tap-target -mr-2 -mt-2 rounded-lg text-2xl">×</button></div>
           <p className="mt-4 rounded-xl bg-sand p-3 text-sm"><strong>{selected.tracking_code}</strong> · {selected.summary}</p>
           <input ref={proofInput} type="file" accept="image/*" capture="environment" onChange={(event) => void chooseProof(event.target.files?.[0])} className="mt-4 block w-full rounded-xl border border-dashed border-slate-300 p-3 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-mint file:px-3 file:py-2 file:font-semibold file:text-leaf" />

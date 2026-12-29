@@ -118,13 +118,13 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
           type="button"
           aria-pressed={mapLayer === "map"}
           onClick={() => setMapLayer("map")}
-          className={`min-h-9 rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "map" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
+          className={`tap-target rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "map" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
         >Map</button>
         <button
           type="button"
           aria-pressed={mapLayer === "satellite"}
           onClick={() => setMapLayer("satellite")}
-          className={`min-h-9 rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "satellite" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
+          className={`tap-target rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "satellite" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
         >Satellite</button>
       </div>
       {userLocation && userAccuracy != null && userAccuracy > 0 && <Circle center={userLocation} radius={userAccuracy} pathOptions={{ color: "#2563eb", weight: 1, fillColor: "#3b82f6", fillOpacity: 0.12 }} />}

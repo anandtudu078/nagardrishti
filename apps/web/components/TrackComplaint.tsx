@@ -58,7 +58,7 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
 
   return (
     <div className="fixed inset-0 z-[1300] flex justify-end bg-ink/35" onMouseDown={onClose}>
-      <section id="track-panel" role="dialog" aria-modal="true" aria-labelledby="track-title" onMouseDown={(event) => event.stopPropagation()} className="h-[100dvh] w-full overflow-y-auto bg-white px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] shadow-2xl sm:max-w-md">
+      <section id="track-panel" role="dialog" aria-modal="true" aria-labelledby="track-title" onMouseDown={(event) => event.stopPropagation()} className="track-drawer h-[100dvh] w-full overflow-y-auto bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-[max(.75rem,env(safe-area-inset-top))] shadow-2xl sm:max-w-md sm:p-6 sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[max(1.5rem,env(safe-area-inset-top))]">
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Citizen services</p>

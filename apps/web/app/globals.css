@@ -21,13 +21,18 @@ a { color: inherit; text-decoration: none; }
 .map-pin-inner { width: 100%; height: 100%; border-radius: 50%; }
 .leaflet-container { z-index: 0; font-family: Arial, Helvetica, sans-serif; }
 .leaflet-popup-content-wrapper { border-radius: 12px; }
+.leaflet-control-zoom a { width: 44px !important; height: 44px !important; line-height: 42px !important; }
 .safe-bottom { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
 .tap-target { min-width: 44px; min-height: 44px; }
+.track-drawer { animation: track-drawer-in 220ms ease-out both; }
 
-@media (max-width: 639px) {
-  html, body { width: 100%; min-height: 100dvh; overflow-x: hidden; }
-  body { overscroll-behavior-y: none; }
+@keyframes track-drawer-in {
+  from { opacity: .7; transform: translateX(1rem); }
+  to { opacity: 1; transform: translateX(0); }
 }
+
+html, body { width: 100%; min-height: 100dvh; overflow-x: hidden; }
+body { overscroll-behavior-y: none; }
 
 @media print {
   body { background: white; }
