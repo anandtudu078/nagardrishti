@@ -19,6 +19,7 @@ type MapProps = {
   onTicketSelect?: (ticket: Ticket) => void;
   resizeKey?: string | number | boolean;
   zoom?: number;
+  headerOffset?: boolean;
 };
 
 function colorFor(status: Ticket["status"]): string {
@@ -89,12 +90,12 @@ function MapResize({ resizeKey }: { resizeKey?: MapProps["resizeKey"] }) {
   return null;
 }
 
-export default function MapView({ tickets = [], location, userLocation, userAccuracy, onPick, onMapMove, onTicketSelect, resizeKey, zoom = 15 }: MapProps) {
+export default function MapView({ tickets = [], location, userLocation, userAccuracy, onPick, onMapMove, onTicketSelect, resizeKey, zoom = 15, headerOffset = false }: MapProps) {
   const [mapLayer, setMapLayer] = useState<"map" | "satellite">("map");
   const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as Coordinate : neutralCenter);
   const mapZoom = location || tickets.length ? zoom : 2;
   return (
-    <MapContainer center={center} zoom={mapZoom} scrollWheelZoom={false} className="h-full min-h-[280px] w-full rounded-2xl">
+    <MapContainer center={center} zoom={mapZoom} scrollWheelZoom={false} className={`h-full min-h-[280px] w-full rounded-2xl ${headerOffset ? "map-header-offset" : ""}`}>
       <Recenter location={center} zoom={mapZoom} />
       <MapResize resizeKey={resizeKey} />
       <MapClick onPick={onPick} />
@@ -113,7 +114,7 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
           opacity={0.8}
         />
       </>}
-      <div className="absolute right-3 top-3 z-[1000] flex rounded-full border border-white/80 bg-white/95 p-1 shadow-lg backdrop-blur">
+      <div className={`absolute right-3 z-[1000] flex rounded-full border border-white/80 bg-white/95 p-1 shadow-lg backdrop-blur ${headerOffset ? "top-20 sm:top-24" : "top-3"}`}>
         <button
           type="button"
           aria-pressed={mapLayer === "map"}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { api, categoryLabel, statusLabel, type TrackedTicket } from "@/lib/api";
 import ComplaintDispatch from "@/components/ComplaintDispatch";
 
@@ -67,7 +68,8 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[1300] flex justify-end bg-ink/35" onMouseDown={onClose}>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="fixed inset-0 z-[1300] flex justify-end bg-ink/35 backdrop-blur-[2px]" onMouseDown={onClose}>
+      <motion.div initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ type: "spring", stiffness: 280, damping: 32 }} className="h-[100dvh] w-full sm:max-w-md">
       <section id="track-panel" role="dialog" aria-modal="true" aria-labelledby="track-title" onMouseDown={(event) => event.stopPropagation()} className="track-drawer h-[100dvh] w-full overflow-y-auto bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-[max(.75rem,env(safe-area-inset-top))] shadow-2xl sm:max-w-md sm:p-6 sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[max(1.5rem,env(safe-area-inset-top))]">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -132,6 +134,7 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
           <button type="button" onClick={() => void lookup(trackingCode)} disabled={loading} className="tap-target w-full rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700">Refresh status</button>
         </article>}
       </section>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

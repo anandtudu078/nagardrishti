@@ -24,11 +24,16 @@ a { color: inherit; text-decoration: none; }
 .leaflet-control-zoom a { width: 44px !important; height: 44px !important; line-height: 42px !important; }
 .safe-bottom { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
 .tap-target { min-width: 44px; min-height: 44px; }
-.track-drawer { animation: track-drawer-in 220ms ease-out both; }
+.map-header-offset .leaflet-top { top: 4.5rem; }
 
-@keyframes track-drawer-in {
-  from { opacity: .7; transform: translateX(1rem); }
-  to { opacity: 1; transform: translateX(0); }
+@keyframes shimmer {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(360%); }
+}
+
+@keyframes scan {
+  0%, 100% { transform: translateY(-10%); opacity: .1; }
+  50% { transform: translateY(110%); opacity: .9; }
 }
 
 html, body { width: 100%; min-height: 100dvh; overflow-x: clip; }

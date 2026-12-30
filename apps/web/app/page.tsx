@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { MapPin, ShieldCheck } from "lucide-react";
 import AdminDashboard from "@/components/AdminDashboard";
 import CitizenIntake from "@/components/CitizenIntake";
 import TrackComplaint from "@/components/TrackComplaint";
@@ -137,43 +139,43 @@ export default function Home() {
   const visibleLocality = locality || (location ? "Resolving locality…" : "Location not set");
 
   return (
-    <main className="min-h-[100dvh] w-full min-w-0 overflow-x-clip bg-[#f7f6f0]">
-      <header className="border-b border-emerald-950/10 bg-[#fbfaf6]">
-        <div className="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-4 lg:px-8">
-          <a href="#home" className="flex min-w-0 items-center gap-3" onClick={() => setView("citizen")}>
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-leaf text-xl font-bold text-white">न</span>
-            <span className="min-w-0"><strong className="block truncate text-lg leading-5 tracking-tight">NagarDrishti</strong><span className="mt-1 block text-[10px] font-bold uppercase tracking-[.15em] text-slate-500">India · Civic action, made clear</span></span>
+    <main className="relative min-h-[100dvh] w-full min-w-0 overflow-x-clip bg-slate-100">
+      <header className="fixed inset-x-2 top-2 z-[1150] mx-auto max-w-7xl rounded-2xl border border-white/50 bg-white/85 p-1.5 shadow-xl backdrop-blur-md sm:inset-x-4 sm:top-4 sm:p-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+          <a href="#home" aria-label="NagarDrishti home" className="flex min-w-0 shrink-0 items-center gap-1.5 pl-1 sm:gap-2" onClick={() => setView("citizen")}>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-leaf text-base font-bold text-white sm:h-10 sm:w-10 sm:text-lg">न</span>
+            <strong className="max-w-[84px] truncate text-[11px] tracking-tight text-ink min-[400px]:max-w-none sm:text-sm">NagarDrishti</strong>
           </a>
-          <div role="group" aria-label="Navigation" className="flex min-w-0 items-center gap-1 self-stretch rounded-xl border border-emerald-950/10 bg-white p-1 sm:shrink-0 sm:self-auto sm:gap-2">
-            <button type="button" aria-pressed={view === "citizen"} onClick={() => setView("citizen")} className={`tap-target min-w-0 flex-1 rounded-lg px-3 text-xs font-semibold sm:flex-none sm:px-4 sm:text-sm ${view === "citizen" ? "bg-leaf text-white shadow-sm" : "text-slate-600"}`}>Report</button>
-            <button type="button" aria-controls="track-panel" aria-expanded={trackPanelOpen} onClick={() => setTrackPanelOpen((open) => !open)} className="tap-target min-w-0 flex-1 rounded-lg px-3 text-xs font-bold text-leaf sm:flex-none sm:px-4 sm:text-sm">Track</button>
-            <button type="button" aria-pressed={view === "admin"} onClick={() => setView("admin")} className={`tap-target min-w-0 flex-1 rounded-lg px-3 text-xs font-semibold sm:flex-none sm:px-4 sm:text-sm ${view === "admin" ? "bg-leaf text-white shadow-sm" : "text-slate-600"}`}>Admin</button>
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50/80 px-2 py-2 text-[10px] font-semibold text-leaf sm:gap-2 sm:px-3 sm:text-xs" title={geocodeHint ? `Geocoding diagnostic: ${geocodeHint}` : `Build ${buildTag}`}>
+            <span className={`h-2 w-2 shrink-0 rounded-full ${locating ? "animate-pulse bg-amber-500" : location ? "bg-emerald-600" : "bg-slate-400"}`} />
+            <MapPin size={14} className="hidden shrink-0 min-[400px]:block" />
+            <span className="min-w-0 truncate" aria-live="polite">{visibleLocality}</span>
+            <span className="hidden shrink-0 font-mono text-[9px] text-slate-500 lg:inline">BUILD {buildTag}</span>
+          </div>
+          <div role="group" aria-label="Navigation" className="flex shrink-0 items-center gap-0.5 rounded-xl bg-white/70 p-0.5 sm:gap-1">
+            <motion.button type="button" aria-pressed={view === "citizen"} onClick={() => { setView("citizen"); setTrackPanelOpen(false); }} whileTap={{ scale: 0.94 }} className={`tap-target rounded-lg px-2 text-[10px] font-bold sm:px-3 sm:text-xs ${view === "citizen" ? "bg-leaf text-white shadow-sm" : "text-slate-600 hover:bg-emerald-50"}`}>Report</motion.button>
+            <motion.button type="button" aria-controls="track-panel" aria-expanded={trackPanelOpen} onClick={() => setTrackPanelOpen((open) => !open)} whileTap={{ scale: 0.94 }} className={`tap-target rounded-lg px-2 text-[10px] font-bold sm:px-3 sm:text-xs ${trackPanelOpen ? "bg-leaf text-white shadow-sm" : "text-leaf hover:bg-emerald-50"}`}>Track</motion.button>
+            <motion.button type="button" aria-pressed={view === "admin"} onClick={() => { setView((current) => current === "admin" ? "citizen" : "admin"); setTrackPanelOpen(false); }} whileTap={{ scale: 0.94 }} className={`tap-target rounded-lg px-2 text-[10px] font-bold sm:px-3 sm:text-xs ${view === "admin" ? "bg-leaf text-white shadow-sm" : "text-slate-600 hover:bg-emerald-50"}`}><span className="inline-flex items-center gap-1"><ShieldCheck size={13} />Admin</span></motion.button>
           </div>
         </div>
       </header>
-      <TrackComplaint key={trackRequest?.version ?? 0} open={trackPanelOpen} initialCode={trackRequest?.code ?? ""} requestVersion={trackRequest?.version ?? 0} onClose={() => setTrackPanelOpen(false)} onShowOnMap={jumpToTrackedTicket} />
-      <div id="home" className="mx-auto w-full max-w-7xl min-w-0 overflow-x-clip px-4 pb-8 pt-6 sm:px-6 sm:pb-12 sm:pt-8 lg:px-8">
-        <section className="mb-5 border-b border-emerald-950/10 pb-5 sm:mb-6 sm:pb-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="min-w-0 max-w-3xl">
-              <p className="text-[11px] font-bold uppercase tracking-[.2em] text-leaf">{view === "citizen" ? "India-first civic reporting" : "Community operations · India"}</p>
-              <h1 className="mt-2 text-[2rem] font-bold leading-[1.08] tracking-[-.04em] text-ink sm:text-4xl lg:text-5xl">{view === "citizen" ? "Better streets begin with one clear report." : "Local action, at a glance."}</h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">{view === "citizen" ? "Share a photo, pin the exact place, and route the issue to the right civic department." : "Review incoming reports, focus by department or area, and verify completed work."}</p>
-            </div>
-            <p className="shrink-0 rounded-full border border-emerald-900/10 bg-white px-3 py-2 text-xs font-semibold text-slate-600">See it · Report it · Solve it</p>
-          </div>
-          <div className="mt-5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-emerald-950/10 bg-white px-3 py-2.5 text-xs sm:px-4">
-            <span className="inline-flex items-center gap-2 font-bold uppercase tracking-[.1em] text-leaf"><span className={`h-2 w-2 rounded-full ${location ? "bg-emerald-600" : "bg-amber-500"}`} />{location ? "Location active" : "Choose a location"}</span>
-            <span className="min-w-0 flex-1 truncate font-medium text-slate-600" aria-live="polite">{visibleLocality}</span>
-            {geocodeHint && <span title={`Geocoding diagnostic: ${geocodeHint}`} aria-label={`Geocoding diagnostic: ${geocodeHint}`} className="cursor-help rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-900">ⓘ Geocode retry</span>}
-            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#edf4ee] px-2.5 py-1 font-mono text-[10px] font-semibold text-leaf" title="Build or commit identifier">BUILD <strong>{buildTag}</strong></span>
-          </div>
-        </section>
-        {view === "citizen"
-          ? <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} address={address} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
-          : <AdminDashboard location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />}
+
+      <div id="home">
+        <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} address={address} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
       </div>
-      <footer className={`border-t border-emerald-950/10 bg-white py-5 text-center text-xs text-slate-500 ${view === "citizen" ? "max-sm:hidden" : ""}`}>Built for communities who care about the place they call home.</footer>
+
+      <AnimatePresence>
+        {trackPanelOpen && <TrackComplaint key={trackRequest?.version ?? 0} open initialCode={trackRequest?.code ?? ""} requestVersion={trackRequest?.version ?? 0} onClose={() => setTrackPanelOpen(false)} onShowOnMap={jumpToTrackedTicket} />}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {view === "admin" && <motion.div className="fixed inset-0 z-[1250] bg-ink/35 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={() => setView("citizen")}>
+          <motion.section role="dialog" aria-modal="true" aria-label="Admin dashboard" initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ type: "spring", stiffness: 280, damping: 32 }} onMouseDown={(event) => event.stopPropagation()} className="absolute inset-y-0 right-0 w-full max-w-5xl overflow-y-auto bg-[#f7f6f0] px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(5.5rem,env(safe-area-inset-top))] sm:px-6">
+            <button type="button" onClick={() => setView("citizen")} className="tap-target sticky top-2 z-20 mb-3 rounded-xl border border-slate-200 bg-white/90 px-4 text-sm font-bold text-ink shadow backdrop-blur">Close Admin</button>
+            <AdminDashboard location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />
+          </motion.section>
+        </motion.div>}
+      </AnimatePresence>
     </main>
   );
 }
