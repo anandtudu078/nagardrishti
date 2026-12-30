@@ -120,9 +120,9 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
       <MapClick onPick={onPick} />
       <MapMove onMapMove={onMapMove} />
       <TileLayer
-        className="basemap-crossfade"
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+        className="basemap-crossfade street-basemap"
+        attribution="Tiles &copy; Esri"
+        url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
         opacity={mapLayer === "map" ? 1 : 0}
       />
       <TileLayer
