@@ -418,8 +418,19 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   }
 
   return (
-    <section className="citizen-workspace relative isolate mx-auto flex w-full min-w-0 flex-col gap-4 overflow-x-clip sm:gap-5 lg:grid lg:min-h-[calc(100dvh-160px)] lg:grid-cols-[minmax(350px,400px)_minmax(0,1fr)] lg:gap-5">
-      <div className="relative h-[50dvh] min-h-[320px] w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 lg:col-start-2 lg:row-start-1 lg:h-full lg:min-h-[calc(100dvh-160px)]">
+    <section className="citizen-workspace relative isolate mx-auto flex w-full min-w-0 flex-col gap-4 overflow-x-clip sm:gap-5">
+      {!trackingCode && <ol aria-label="Report steps" className="grid w-full grid-cols-3 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {[
+          { number: 1, title: "Photo", caption: "Add evidence" },
+          { number: 2, title: "GPS / Pin", caption: "Tag location" },
+          { number: 3, title: "Submit", caption: "Check & send" },
+        ].map((item) => <li key={item.number} aria-current={step === item.number ? "step" : undefined} className={`min-w-0 border-r border-slate-200 px-2 py-3 last:border-r-0 sm:px-4 sm:py-4 ${step === item.number ? "bg-leaf text-white" : step > item.number ? "bg-mint text-leaf" : "bg-white text-slate-500"}`}>
+          <div className="flex items-center justify-center gap-1.5 sm:gap-2"><span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[10px] font-bold ${step === item.number ? "bg-white text-leaf" : step > item.number ? "bg-leaf text-white" : "bg-sand text-slate-500"}`}>{step > item.number ? "✓" : item.number}</span><span className="truncate text-xs font-bold sm:text-sm">{item.title}</span></div>
+          <span className={`mt-1 hidden text-center text-[10px] sm:block ${step === item.number ? "text-white/80" : "text-slate-500"}`}>{item.caption}</span>
+        </li>)}
+      </ol>}
+
+      <div className="relative h-[36dvh] min-h-[270px] max-h-[460px] w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 shadow-sm sm:h-[340px] lg:h-[400px]">
         <MapView
           tickets={nearbyTickets}
           location={location}
@@ -436,16 +447,17 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
         </div>
       </div>
 
-      <div className="w-full min-w-0 rounded-3xl border border-slate-200 bg-white shadow-soft lg:col-start-1 lg:row-start-1">
-        <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-5 sm:p-6 lg:max-w-none">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">India civic report · {locality || "Choose a locality"}</p>
-              <h2 className="mt-1 text-xl font-bold sm:text-2xl">What needs attention?</h2>
+      <div className="mx-auto w-full min-w-0 max-w-4xl rounded-3xl border border-slate-200 bg-white shadow-soft">
+        <form onSubmit={submit} className="mx-auto flex w-full min-w-0 flex-col gap-4 p-4 sm:gap-5 sm:p-7 lg:p-8">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[.18em] text-leaf">Citizen report · {locality || "Choose a locality"}</p>
+              <h2 className="mt-1 text-xl font-bold tracking-tight sm:text-2xl">What needs attention?</h2>
             </div>
+            {!trackingCode && <span className="rounded-full bg-sand px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">Step {step} of 3</span>}
           </div>
 
-          {trackingCode ? <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+          {trackingCode ? <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm sm:p-5">
             <p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Report received</p>
             <h3 className="mt-2 text-lg font-bold">Your tracking ID</h3>
             <p className="mt-3 rounded-xl bg-mint px-4 py-3 font-mono text-lg font-bold text-leaf">{trackingCode}</p>
@@ -467,16 +479,6 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
             </>}
             <button type="button" onClick={startNewReport} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
           </div> : <>
-            <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
-              {[
-                { number: 1, title: "Photo", caption: "Add evidence" },
-                { number: 2, title: "GPS / Pin", caption: "Tag location" },
-                { number: 3, title: "Submit", caption: "Check & send" },
-              ].map((item) => <li key={item.number} aria-current={step === item.number ? "step" : undefined} className={`rounded-xl px-2 py-2 text-center ${step === item.number ? "bg-leaf text-white" : step > item.number ? "bg-mint text-leaf" : "bg-sand text-slate-500"}`}>
-                <span className="block text-xs font-bold">{item.number}. {item.title}</span><span className="mt-0.5 block text-[10px]">{item.caption}</span>
-              </li>)}
-            </ol>
-
             {step === 1 && <div className="space-y-3">
               <div><h3 className="text-sm font-bold">Take a photo or choose one</h3><p className="mt-1 text-xs text-slate-600">A clear photo helps teams understand the issue. Required to submit.</p></div>
               <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { void pickPhoto(event.target.files?.[0]); event.currentTarget.value = ""; }} className="hidden" />

@@ -16,6 +16,7 @@ export default function Home() {
   const [userAccuracy, setUserAccuracy] = useState<number | null>(null);
   const [locality, setLocality] = useState("");
   const [address, setAddress] = useState<ReverseGeocodeResult | null>(null);
+  const [geocodeHint, setGeocodeHint] = useState("");
   const [locationError, setLocationError] = useState("");
   const [locating, setLocating] = useState(false);
   const [trackPanelOpen, setTrackPanelOpen] = useState(false);
@@ -66,6 +67,7 @@ export default function Home() {
     manualLocation.current = true;
     setLocation(point);
     setAddress(null);
+    setGeocodeHint("");
     setLocality("Resolving locality…");
     setLocationError("");
     setLocating(false);
@@ -93,17 +95,20 @@ export default function Home() {
     if (!location) {
       setLocality("");
       setAddress(null);
+      setGeocodeHint("");
       return;
     }
     setLocality("Resolving locality…");
     setAddress(null);
+    setGeocodeHint("");
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       void reverseGeocode(location, controller.signal)
-        .then((result) => {
+        .then(({ address: result, failureHint }) => {
           if (!controller.signal.aborted) {
             setAddress(result);
             setLocality(result.jurisdiction_label || "Locality unavailable");
+            setGeocodeHint(failureHint || "");
           }
         })
         .catch((error: unknown) => {
@@ -112,6 +117,7 @@ export default function Home() {
           const fallback = coordinateLocationFallback();
           setAddress(fallback);
           setLocality("Locality unavailable");
+          setGeocodeHint("Backend and direct Nominatim lookup unavailable");
         });
     }, GEOCODE_DEBOUNCE_MS);
     return () => {
@@ -127,32 +133,42 @@ export default function Home() {
     onLocate: () => locateMe(true),
     onSelect: selectLocation,
   };
+  const buildTag = process.env.NEXT_PUBLIC_BUILD_TAG || "local";
+  const visibleLocality = locality || (location ? "Resolving locality…" : "Location not set");
 
   return (
-    <main className="min-h-[100dvh] w-full min-w-0 overflow-x-clip bg-sand">
-      <header className="border-b border-emerald-950/10 bg-white">
-        <div className="mx-auto flex w-full min-w-0 max-w-7xl flex-col items-stretch gap-2 px-4 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6 sm:py-4 lg:px-8">
-          <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-3">
-            <a href="#home" className="flex min-w-0 items-center gap-2" onClick={() => setView("citizen")}>
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-leaf text-xl font-bold text-white sm:h-11 sm:w-11">न</span>
-              <span className="min-w-0"><strong className="block truncate text-base leading-5 sm:text-lg">NagarDrishti</strong><span className="hidden text-xs text-slate-500 sm:block">See it. Report it. Solve it.</span></span>
-            </a>
-            <span className="max-w-[48vw] truncate rounded-full bg-mint px-2.5 py-1 text-[10px] font-semibold text-leaf sm:hidden" aria-live="polite">{locality || (location ? "Resolving locality…" : "Finding your location…")}</span>
-          </div>
-          <span className="hidden min-w-0 max-w-[24vw] truncate rounded-full bg-mint px-3 py-1.5 text-xs font-semibold text-leaf sm:block" aria-live="polite">{locality || (location ? "Resolving locality…" : "Finding your location…")}</span>
-          <div role="group" aria-label="Navigation" className="flex min-w-0 items-center gap-1 self-stretch rounded-xl bg-sand p-1 sm:shrink-0 sm:self-auto sm:gap-2">
-            <button type="button" aria-pressed={view === "citizen"} onClick={() => setView("citizen")} className={`tap-target min-w-0 flex-1 rounded-lg px-2 text-xs font-semibold sm:flex-none sm:px-4 sm:py-2 sm:text-sm ${view === "citizen" ? "bg-white text-leaf shadow-sm" : "text-slate-600"}`}>Report</button>
-            <button type="button" aria-controls="track-panel" aria-expanded={trackPanelOpen} onClick={() => setTrackPanelOpen((open) => !open)} className="tap-target min-w-0 flex-1 rounded-lg px-2 text-xs font-bold text-leaf sm:flex-none sm:px-4 sm:text-sm">Track</button>
-            <button type="button" aria-pressed={view === "admin"} onClick={() => setView("admin")} className={`tap-target min-w-0 flex-1 rounded-lg px-2 text-xs font-semibold sm:flex-none sm:px-4 sm:py-2 sm:text-sm ${view === "admin" ? "bg-white text-leaf shadow-sm" : "text-slate-600"}`}>Admin</button>
+    <main className="min-h-[100dvh] w-full min-w-0 overflow-x-clip bg-[#f7f6f0]">
+      <header className="border-b border-emerald-950/10 bg-[#fbfaf6]">
+        <div className="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-4 lg:px-8">
+          <a href="#home" className="flex min-w-0 items-center gap-3" onClick={() => setView("citizen")}>
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-leaf text-xl font-bold text-white">न</span>
+            <span className="min-w-0"><strong className="block truncate text-lg leading-5 tracking-tight">NagarDrishti</strong><span className="mt-1 block text-[10px] font-bold uppercase tracking-[.15em] text-slate-500">India · Civic action, made clear</span></span>
+          </a>
+          <div role="group" aria-label="Navigation" className="flex min-w-0 items-center gap-1 self-stretch rounded-xl border border-emerald-950/10 bg-white p-1 sm:shrink-0 sm:self-auto sm:gap-2">
+            <button type="button" aria-pressed={view === "citizen"} onClick={() => setView("citizen")} className={`tap-target min-w-0 flex-1 rounded-lg px-3 text-xs font-semibold sm:flex-none sm:px-4 sm:text-sm ${view === "citizen" ? "bg-leaf text-white shadow-sm" : "text-slate-600"}`}>Report</button>
+            <button type="button" aria-controls="track-panel" aria-expanded={trackPanelOpen} onClick={() => setTrackPanelOpen((open) => !open)} className="tap-target min-w-0 flex-1 rounded-lg px-3 text-xs font-bold text-leaf sm:flex-none sm:px-4 sm:text-sm">Track</button>
+            <button type="button" aria-pressed={view === "admin"} onClick={() => setView("admin")} className={`tap-target min-w-0 flex-1 rounded-lg px-3 text-xs font-semibold sm:flex-none sm:px-4 sm:text-sm ${view === "admin" ? "bg-leaf text-white shadow-sm" : "text-slate-600"}`}>Admin</button>
           </div>
         </div>
       </header>
       <TrackComplaint key={trackRequest?.version ?? 0} open={trackPanelOpen} initialCode={trackRequest?.code ?? ""} requestVersion={trackRequest?.version ?? 0} onClose={() => setTrackPanelOpen(false)} onShowOnMap={jumpToTrackedTicket} />
-      <div className="mx-auto w-full max-w-7xl min-w-0 overflow-x-clip px-4 pb-8 pt-4 sm:px-6 sm:pb-12 sm:pt-6 lg:px-8">
-        <div className={`mb-6 flex flex-wrap items-end justify-between gap-3 ${view === "citizen" ? "max-sm:hidden" : ""}`}>
-          <div className="min-w-0"><p className="break-words text-xs font-bold uppercase tracking-[.18em] text-leaf">{locality || (location ? "Resolving locality…" : "Location not set")}</p><h1 className="mt-1 break-words text-2xl font-bold sm:text-3xl">{view === "citizen" ? "Make your neighborhood count." : "Local action, at a glance."}</h1></div>
-          <span className="rounded-full border border-emerald-900/10 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600">Community reports across India</span>
-        </div>
+      <div id="home" className="mx-auto w-full max-w-7xl min-w-0 overflow-x-clip px-4 pb-8 pt-6 sm:px-6 sm:pb-12 sm:pt-8 lg:px-8">
+        <section className="mb-5 border-b border-emerald-950/10 pb-5 sm:mb-6 sm:pb-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0 max-w-3xl">
+              <p className="text-[11px] font-bold uppercase tracking-[.2em] text-leaf">{view === "citizen" ? "India-first civic reporting" : "Community operations · India"}</p>
+              <h1 className="mt-2 text-[2rem] font-bold leading-[1.08] tracking-[-.04em] text-ink sm:text-4xl lg:text-5xl">{view === "citizen" ? "Better streets begin with one clear report." : "Local action, at a glance."}</h1>
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">{view === "citizen" ? "Share a photo, pin the exact place, and route the issue to the right civic department." : "Review incoming reports, focus by department or area, and verify completed work."}</p>
+            </div>
+            <p className="shrink-0 rounded-full border border-emerald-900/10 bg-white px-3 py-2 text-xs font-semibold text-slate-600">See it · Report it · Solve it</p>
+          </div>
+          <div className="mt-5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-emerald-950/10 bg-white px-3 py-2.5 text-xs sm:px-4">
+            <span className="inline-flex items-center gap-2 font-bold uppercase tracking-[.1em] text-leaf"><span className={`h-2 w-2 rounded-full ${location ? "bg-emerald-600" : "bg-amber-500"}`} />{location ? "Location active" : "Choose a location"}</span>
+            <span className="min-w-0 flex-1 truncate font-medium text-slate-600" aria-live="polite">{visibleLocality}</span>
+            {geocodeHint && <span title={`Geocoding diagnostic: ${geocodeHint}`} aria-label={`Geocoding diagnostic: ${geocodeHint}`} className="cursor-help rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-900">ⓘ Geocode retry</span>}
+            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#edf4ee] px-2.5 py-1 font-mono text-[10px] font-semibold text-leaf" title="Build or commit identifier">BUILD <strong>{buildTag}</strong></span>
+          </div>
+        </section>
         {view === "citizen"
           ? <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} address={address} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
           : <AdminDashboard location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />}

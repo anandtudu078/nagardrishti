@@ -1,4 +1,4 @@
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 
 export type Coordinate = [number, number];
 
@@ -8,6 +8,11 @@ export type ReverseGeocodeResult = {
   state: string;
   pin_code: string;
   jurisdiction_label: string;
+};
+
+export type ReverseGeocodeOutcome = {
+  address: ReverseGeocodeResult;
+  failureHint: string | null;
 };
 
 export type NominatimResult = {
@@ -51,6 +56,24 @@ function normalizedReverseResult(payload: unknown): ReverseGeocodeResult {
   };
 }
 
+function directReverseResult(payload: unknown): ReverseGeocodeResult {
+  const record = payload && typeof payload === "object" ? payload as { address?: Record<string, string> } : {};
+  const parts = record.address || {};
+  const locality = parts.suburb || parts.neighbourhood || parts.city_district || parts.quarter || parts.hamlet || parts.village || parts.town || parts.city || parts.municipality || "";
+  const district = parts.county || parts.state_district || (parts.city && parts.city !== locality ? parts.city : "");
+  return normalizedReverseResult({
+    locality,
+    district,
+    state: parts.state || "",
+    pin_code: parts.postcode || "",
+  });
+}
+
+function geocodeFailureLabel(error: unknown, service: string): string {
+  if (error instanceof ApiError) return `${service} HTTP ${error.status}`;
+  return `${service} unavailable`;
+}
+
 export function localityLabel(address?: Record<string, string>, fallback = ""): string {
   if (!address) return fallback;
   const neighbourhood = address.neighbourhood || address.suburb || address.city_district || address.quarter || address.hamlet || address.village;
@@ -62,30 +85,52 @@ export function localityLabel(address?: Record<string, string>, fallback = ""): 
   return label.join(", ") || fallback;
 }
 
-export async function reverseGeocode([latitude, longitude]: Coordinate, signal?: AbortSignal): Promise<ReverseGeocodeResult> {
+export async function reverseGeocode([latitude, longitude]: Coordinate, signal?: AbortSignal): Promise<ReverseGeocodeOutcome> {
   ensureNotAborted(signal);
   const cacheKey = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
-  if (reverseCache.has(cacheKey)) return reverseCache.get(cacheKey)!;
+  if (reverseCache.has(cacheKey)) return { address: reverseCache.get(cacheKey)!, failureHint: null };
   const params = new URLSearchParams({
     lat: String(latitude),
     lng: String(longitude),
   });
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const payload = await api<unknown>(`/api/location/reverse?${params}`, { signal });
-      ensureNotAborted(signal);
-      const result = normalizedReverseResult(payload);
-      const hasAddress = result.locality || result.jurisdiction_label || result.district || result.state || result.pin_code;
-      if (!hasAddress) throw new Error("Reverse geocoding returned no address details.");
-      reverseCache.set(cacheKey, result);
-      return result;
-    } catch (error) {
-      if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
-      console.error(`Reverse geocoding attempt ${attempt}/2 failed for ${latitude}, ${longitude}:`, error);
-      if (attempt === 2) return coordinateLocationFallback();
+  let backendFailure = "Backend lookup unavailable";
+  try {
+    const payload = await api<unknown>(`/api/location/reverse?${params}`, { signal });
+    ensureNotAborted(signal);
+    const result = normalizedReverseResult(payload);
+    if (!result.locality) {
+      backendFailure = "Backend HTTP 200 (locality missing)";
+      throw new Error("Backend reverse geocoding returned no locality name.");
     }
+    reverseCache.set(cacheKey, result);
+    return { address: result, failureHint: null };
+  } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+    if (!backendFailure.startsWith("Backend HTTP 200")) backendFailure = geocodeFailureLabel(error, "Backend");
+    console.error(`Backend reverse geocoding failed for ${latitude}, ${longitude}:`, error);
   }
-  return coordinateLocationFallback();
+
+  try {
+    const directParams = new URLSearchParams({ format: "jsonv2", lat: String(latitude), lon: String(longitude), addressdetails: "1" });
+    const response = await fetch(`${nominatim}/reverse?${directParams}`, {
+      headers: { "Accept-Language": "en" },
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) throw new ApiError("Nominatim reverse lookup failed.", response.status);
+    const result = directReverseResult(await response.json());
+    ensureNotAborted(signal);
+    if (!result.locality && !result.district && !result.state && !result.jurisdiction_label) {
+      throw new Error("Nominatim returned no named address details.");
+    }
+    reverseCache.set(cacheKey, result);
+    return { address: result, failureHint: null };
+  } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+    const browserFailure = geocodeFailureLabel(error, "Nominatim");
+    console.error(`Direct Nominatim reverse geocoding failed for ${latitude}, ${longitude}:`, error);
+    return { address: coordinateLocationFallback(), failureHint: `${backendFailure}; ${browserFailure}` };
+  }
 }
 
 export async function searchLocalities(query: string, signal?: AbortSignal): Promise<NominatimResult[]> {
