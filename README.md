@@ -1,31 +1,153 @@
 # NagarDrishti
 
-Real-time civic issue reporting with a mobile-first citizen intake, admin GIS dashboard, 50-meter duplicate checks and upvoting, optional Gemini photo tagging, voice notes, and seven-day escalation packets. Maps center on the visitor's location and use OpenStreetMap Nominatim to resolve or search localities.
+**See it. Report it. Solve it.**
 
-## Monorepo layout
+## Overview & Live Demo
 
-- `apps/web` — Next.js App Router, TypeScript, Tailwind CSS, and client-only React-Leaflet maps.
-- `apps/api` — FastAPI service with an isolated Python virtual environment.
-- `supabase/migrations` — PostGIS schema, ticket/upvote tables, and nearby-ticket RPC.
+NagarDrishti is a zero-login civic issue reporting and dispatch platform designed for cities and jurisdictions worldwide. Citizens can report an issue with a photo and location, follow it with a shareable tracking code, and send a formal grievance; administrators can review and update tickets from a map-based dashboard.
 
-## Requirements
+**Live demo:** [nagardrishti-blond.vercel.app](https://nagardrishti-blond.vercel.app)
 
-- Python 3.11 or newer.
-- Node.js 20 or newer and npm.
-- Supabase project with PostGIS and a service-role key (required for ticket operations).
-- Optional Google Gemini API key.
+The app is jurisdiction-agnostic rather than tied to one municipality. Ticket operations require a configured Supabase project; department email dispatch additionally requires matching office contacts and Resend credentials.
 
-Without Supabase configuration, the API reports ticket services as unavailable and does not create or return local ticket fixtures. Photo classification still has a safe local fallback when Gemini is unavailable.
+## Key Features
 
-## Database setup
+- **Zero-login citizen reporting:** a focused Photo → GPS/Pin → Submit flow with browser geolocation, manual location search, draggable map pin, and optional Web Speech API voice notes.
+- **AI-assisted triage:** Google Gemini returns structured category, summary, and confidence data. Category-based department routing is preselected and citizens can override it before submission: pothole → Roads & Infrastructure, garbage → Sanitation & Waste Management, streetlight → Street Lighting & Electrical, water → Water Supply & Utilities, drainage → Drainage & Stormwater, and other → General Civic Desk. A local classification fallback is available when Gemini is not configured or reachable.
+- **Jurisdiction-aware routing:** OpenStreetMap Nominatim reverse geocoding provides a live `jurisdiction_label`; the app does not hardcode a city or state.
+- **Interactive map:** Leaflet supports street and satellite layers, draggable pins, ticket markers, nearby ticket refresh, and desktop-safe page scrolling.
+- **Duplicate prevention and community input:** PostGIS checks for nearby reports using `ST_DWithin`, with a default 50 m radius; citizens can upvote an existing report.
+- **Tracking and complaint dispatch:** shareable `/?track=<code>` links open the Track drawer. Confirmation and tracking views include copyable formal grievance text and an email-draft fallback.
+- **Optional department email:** after a ticket is stored, the API looks up an exact case-insensitive jurisdiction/department match in `department_contacts` and attempts delivery through Resend. Email failure does not invalidate ticket creation; the response includes `email_dispatched`.
+- **Admin dashboard:** the interface has an `X-Admin-Passcode` passcode gate, department and jurisdiction filters, status updates, escalation review, and resolution-proof upload. The API requires the passcode for status mutations and escalation runs. A proof photo is required before a ticket can be marked resolved.
+- **API hardening:** SlowAPI limits ticket creation to 5 requests/minute and tracking lookups to 30 requests/minute per client IP. Base64 image uploads accept JPEG, PNG, or WebP and are capped at 5 MB.
 
-Apply all SQL files in `supabase/migrations` to your Supabase project's SQL Editor in numeric order. They enable PostGIS, store coordinates as `GEOGRAPHY(POINT, 4326)`, create the GIST index and nearby-ticket RPC, enforce proof photos on resolved tickets, and add department/jurisdiction metadata plus the department contact directory. API requests perform the default duplicate lookup within 50 meters.
+## Tech Stack
 
-No demo tickets are seeded. Use the citizen intake or the API to create real reports after configuring Supabase.
+| Area | Technology |
+| --- | --- |
+| Web application | Next.js App Router, React, TypeScript, Tailwind CSS |
+| Interactive maps | Leaflet and React-Leaflet; OpenStreetMap, Esri World Imagery, and CARTO label tiles |
+| API | FastAPI, Pydantic, Uvicorn |
+| Rate limiting and HTTP | SlowAPI and HTTPX (including Resend API requests) |
+| Database | Supabase PostgreSQL with PostGIS |
+| Image storage | Supabase Storage is available in the platform; the current app accepts image data URLs or HTTPS photo references and does not implement a Storage upload flow |
+| Image classification | Google Gemini API via the Google GenAI SDK |
+| Geocoding | OpenStreetMap Nominatim, called by the browser client |
+| Department email | Resend |
+| Web hosting | Vercel (`apps/web`) |
+| API hosting | Render (`apps/api`) |
 
-## Run locally (Windows PowerShell)
+## Architecture Overview
 
-### FastAPI
+```text
+Citizen / Admin browser
+  |  report, track, filter, and admin requests
+  v
+Next.js client (Vercel) --------------------------> OpenStreetMap Nominatim
+  |  photo + coordinates + ticket operations          reverse/forward geocoding
+  v
+FastAPI service (Render)
+  |-- classify photo/note -------------------------> Google Gemini (optional)
+  |-- save/query tickets and nearby matches -------> Supabase PostgreSQL + PostGIS
+  |                                                    GEOGRAPHY(POINT, 4326)
+  |                                                    ST_DWithin / ticket data
+  |-- after ticket insert: match office contact ---> department_contacts
+  |                                                    |
+  |                                                    +--> Resend (optional)
+  +<-- ticket, tracking, and dispatch result ---------+
+```
+
+The browser also loads map tiles directly from OpenStreetMap, Esri, and CARTO. The API's Resend attempt currently runs in the ticket request path after persistence; it is best-effort and is not currently queued with FastAPI `BackgroundTasks`.
+
+## Project Structure
+
+```text
+apps/
+  api/
+    main.py                       FastAPI routes and integrations
+    requirements.txt              Runtime Python dependencies
+    requirements-dev.txt          Test dependencies
+    test_main.py                  API tests
+    .env.example                  API configuration template
+  web/
+    app/
+      layout.tsx                  Root layout and metadata
+      page.tsx                    Citizen/Admin shell and navigation
+      globals.css                 Global styles
+    components/
+      AdminDashboard.tsx          Passcode-gated ticket review
+      CitizenIntake.tsx           Citizen report flow
+      ComplaintDispatch.tsx       Formal letter and email draft actions
+      LocationControls.tsx        Geolocation and locality search
+      MapView.tsx                 Leaflet map and layer switcher
+      TrackComplaint.tsx          Complaint tracking drawer
+    lib/
+      api.ts                      API types and client
+      location.ts                 Geolocation and Nominatim helpers
+    package.json
+    package-lock.json
+    .env.example
+    next.config.ts
+    postcss.config.mjs
+    tailwind.config.ts
+    tsconfig.json
+scripts/
+  seed_ward_demo.py               Retired; exits without inserting fixtures
+supabase/
+  migrations/
+    001_init_nagardrishti.sql
+    002_ticket_tracking_updated_at.sql
+    003_ticket_department_jurisdiction.sql
+    004_department_contacts.sql
+```
+
+## Environment Variables
+
+Copy the templates to local environment files and provide secrets only in local ignored files or the hosting provider's secret settings. Never put API or admin secrets in the web app's `NEXT_PUBLIC_*` environment.
+
+### API (`apps/api/.env.example`)
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `SUPABASE_URL` | For ticket operations | Supabase project URL. |
+| `SUPABASE_SERVICE_ROLE_KEY` | For ticket operations | Server-only Supabase service-role key; never expose it to the browser. |
+| `GEMINI_API_KEY` | Optional | Enables Gemini photo and note classification; otherwise local keyword fallback is used. |
+| `GEMINI_MODEL` | Optional | Gemini model name; defaults in code to `gemini-2.0-flash`. |
+| `ADMIN_PASSCODE` | For admin mutations | Shared passcode verified by the API for protected status and escalation actions. |
+| `WEB_ORIGIN` | Optional | Comma-separated CORS origin allowlist; defaults to `http://localhost:3000`. Also a fallback base URL for email links. |
+| `FRONTEND_URL` | Optional | Frontend base URL used when constructing tracking links in department email; falls back to `WEB_ORIGIN`. |
+| `RESEND_API_KEY` | Optional | Resend API credential. |
+| `RESEND_FROM_EMAIL` | Optional | Verified Resend sender address. |
+| `APP_ENV` | Optional | Environment label used when deciding whether API errors may include development diagnostics. |
+| `ENVIRONMENT` | Optional | Fallback environment label when `APP_ENV` is unset. |
+| `STRICT_PROD` | Optional | Set to `1`, `true`, `yes`, or `on` to force production-safe error details. |
+| `API_PORT` | Template only | Present in `.env.example` for convenience; `main.py` does not read it. Uvicorn/Render controls the listening port. |
+
+`APP_ENV`, `GEMINI_MODEL`, and `API_PORT` are included in the provided API template; `ENVIRONMENT` and `STRICT_PROD` are also recognized by the code if set.
+
+### Web (`apps/web/.env.example`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Public base URL of the FastAPI service. Set it to the deployed API URL for the Vercel build. |
+
+## Database Schema
+
+Apply the SQL files in `supabase/migrations` in numeric order. The API requires the configured Supabase database for ticket operations and does not substitute hardcoded ticket fixtures.
+
+- **`public.tickets`** stores `id`, unique `tracking_code`, `category`, `summary`, `ward`, `department`, `jurisdiction_label`, `status`, latitude/longitude, PostGIS `location` as `GEOGRAPHY(POINT, 4326)`, evidence and resolution photo references, `upvote_count`, and created/updated/escalated/resolved timestamps. A GIST index supports spatial queries. A database constraint prevents `resolved` status without `resolution_photo_url`.
+- **`public.ticket_upvotes`** stores a ticket and voter key, with a unique ticket/voter constraint and a trigger that maintains `tickets.upvote_count`.
+- **`public.department_contacts`** maps `jurisdiction_label` and `department` to `contact_email`. A unique index on lowercase jurisdiction and department supports case-insensitive matching for email dispatch.
+- **`public.find_nearby_tickets`** is the PostGIS RPC used for nearby and duplicate queries. The duplicate-check API defaults to 50 m and accepts a bounded configurable radius.
+
+## Local Development
+
+Prerequisites: Python 3.11+, Node.js 20+, npm, and (for ticket operations) a Supabase project with the migrations applied. The commands below use Windows PowerShell.
+
+### API
+
+From the repository root:
 
 ```powershell
 cd apps\api
@@ -36,15 +158,15 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `apps/api/.env` for ticket storage, and set a private `ADMIN_PASSCODE` for the Admin dashboard and protected status/escalation actions; `GEMINI_API_KEY` is optional. Email dispatch is optional and requires `RESEND_API_KEY`, a verified `RESEND_FROM_EMAIL`, and `FRONTEND_URL`. Then start the API:
+Fill in `apps/api/.env` as needed, then start the service:
 
 ```powershell
 python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Health check: `http://127.0.0.1:8000/health`; interactive API docs: `http://127.0.0.1:8000/docs`.
+The health endpoint is `http://127.0.0.1:8000/health`; interactive API docs are at `http://127.0.0.1:8000/docs`. Without Supabase, ticket operations return an unavailable response; classification can still use the local fallback if Gemini is not configured.
 
-### Next.js web app
+### Web app
 
 In a second PowerShell window, from the repository root:
 
@@ -55,9 +177,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. To point the browser app at a deployed API, set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` and restart the web server. Location permission is requested on load; if GPS is unavailable or denied, use Locate Me to retry, search for a place, or tap and drag the map pin. OpenStreetMap tiles and Nominatim locality lookup require network access.
+Open `http://localhost:3000`. Browser geolocation requires permission; if unavailable or denied, search for a locality or select a location on the map. Nominatim and map tiles require network access.
 
-### API tests
+### Run API tests
 
 With the API virtual environment active, from the repository root:
 
@@ -66,23 +188,16 @@ python -m pip install -r apps\api\requirements-dev.txt
 python -m pytest apps\api\test_main.py
 ```
 
-## Deployment notes
+## Deployment
 
-### Vercel (web)
+- **Vercel:** set the project root directory to `apps/web`, use the standard Next.js build, and configure `NEXT_PUBLIC_API_URL` with the public HTTPS URL of the API before deployment.
+- **Render:** set the service root directory to `apps/api`, install with `pip install -r requirements.txt`, and start with `uvicorn main:app --host 0.0.0.0 --port $PORT`. Configure Supabase credentials and `ADMIN_PASSCODE`; add Gemini and Resend settings if those integrations are enabled. Set `WEB_ORIGIN` to the deployed web origin and `FRONTEND_URL` to the public frontend URL.
+- Keep `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSCODE`, and `RESEND_API_KEY` server-side in hosting secrets. Do not copy them into Vercel's public web environment.
 
-Import the repository into Vercel and set the project Root Directory to `apps/web`. Use the default Next.js build and output settings. Configure `NEXT_PUBLIC_API_URL` with the public HTTPS URL of the Render API before deploying; Vercel environment changes require a new deployment.
+## Roadmap & Author
 
-### Render (API)
+- Magic-link resolution workflows for no-login complaint handling.
+- Scoped multi-admin role-based access control.
+- Civic issue and service-level analytics.
 
-Create a Python web service with Root Directory `apps/api`, Build Command `pip install -r requirements.txt`, and Start Command `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, a private `ADMIN_PASSCODE`, `GEMINI_API_KEY` (optional), and `WEB_ORIGIN` set to the deployed Vercel origin. For email dispatch, also set `RESEND_API_KEY`, `RESEND_FROM_EMAIL` to a sender verified by Resend, and `FRONTEND_URL` to the deployed web origin. Keep all service keys and passcodes only in Render's secret environment settings, never in the browser app or repository.
-
-### Operational notes
-
-- `POST /api/escalations/run` creates a JSON follow-up packet and marks pending tickets older than seven days as escalated. Schedule this endpoint with a trusted scheduler if automatic production runs are needed; it is also available from the admin workspace.
-- Admin passcodes are verified by `POST /api/admin/verify`; protected status and escalation requests use `X-Admin-Passcode`. Ticket creation is limited to five requests per minute per client IP and tracking lookups to 30; image uploads must be JPEG, PNG, or WebP and no larger than 5 MB.
-- Optional Resend dispatch looks up an exact case-insensitive jurisdiction/department match in `public.department_contacts`; populate that table with each office's `jurisdiction_label`, `department`, and `contact_email`. Ticket creation succeeds even when the contact is missing or Resend is unavailable, and returns `email_dispatched` so the citizen can use the formal-letter/email-draft fallback.
-- `GET /api/tickets` accepts `lat`, `lng`, `radius_m`, `department`, and `jurisdiction` to scope reports by map area, department, or a substring of the reverse-geocoded area label; citizen view uses 5km and admin view uses 10km. Duplicate checks continue to use a 50m default radius.
-- Browser geolocation requires permission and a secure context (localhost or HTTPS). Nominatim is a public community service; keep lookup traffic modest and follow the OpenStreetMap usage policy.
-- Configure Supabase storage and access policies before using inline image data for sustained production traffic; data URLs are suitable for local testing, not long-term media storage.
-- Voice input uses the browser Web Speech API when available. It degrades to a typed note if the browser lacks support or microphone permission.
-- Do not commit `.env` / `.env.local` files or real credentials. Commit only the provided `.env.example` templates.
+Created by **Anand Tudu**.
