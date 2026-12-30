@@ -327,7 +327,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
   }
 
   return (
-    <section className="citizen-workspace relative isolate mx-auto flex w-full min-w-0 flex-col gap-4 overflow-x-hidden sm:gap-5 lg:grid lg:min-h-[calc(100dvh-160px)] lg:grid-cols-[minmax(350px,400px)_minmax(0,1fr)] lg:gap-5">
+    <section className="citizen-workspace relative isolate mx-auto flex w-full min-w-0 flex-col gap-4 overflow-x-clip sm:gap-5 lg:grid lg:min-h-[calc(100dvh-160px)] lg:grid-cols-[minmax(350px,400px)_minmax(0,1fr)] lg:gap-5">
       <div className="relative h-[50dvh] min-h-[320px] w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 lg:col-start-2 lg:row-start-1 lg:h-full lg:min-h-[calc(100dvh-160px)]">
         <MapView
           tickets={nearbyTickets}
@@ -345,8 +345,8 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
         </div>
       </div>
 
-      <div className="w-full min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-soft lg:col-start-1 lg:row-start-1 lg:h-full lg:min-h-0">
-        <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-5 sm:p-6 lg:h-full lg:max-w-none lg:overflow-y-auto">
+      <div className="w-full min-w-0 rounded-3xl border border-slate-200 bg-white shadow-soft lg:col-start-1 lg:row-start-1">
+        <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-5 sm:p-6 lg:max-w-none">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">Citizen report · {locality || "Choose a locality"}</p>

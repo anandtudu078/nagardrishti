@@ -94,7 +94,7 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
   const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as Coordinate : neutralCenter);
   const mapZoom = location || tickets.length ? zoom : 2;
   return (
-    <MapContainer center={center} zoom={mapZoom} scrollWheelZoom className="h-full min-h-[280px] w-full rounded-2xl">
+    <MapContainer center={center} zoom={mapZoom} scrollWheelZoom={false} className="h-full min-h-[280px] w-full rounded-2xl">
       <Recenter location={center} zoom={mapZoom} />
       <MapResize resizeKey={resizeKey} />
       <MapClick onPick={onPick} />
