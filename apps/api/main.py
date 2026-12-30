@@ -56,6 +56,7 @@ TRACKING_FIELDS = (
     "latitude,longitude,created_at,updated_at"
 )
 logger = logging.getLogger(__name__)
+NOMINATIM_USER_AGENT = "NagarDrishti/1.0 (+https://nagardrishti-blond.vercel.app)"
 MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_IMAGE_DATA_URL_LENGTH = 7_000_000
 ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -358,7 +359,7 @@ def reverse_geocode(
         response = httpx.get(
             "https://nominatim.openstreetmap.org/reverse",
             params={"format": "jsonv2", "addressdetails": 1, "lat": lat, "lon": lng},
-            headers={"User-Agent": "NagarDrishti/1.0 (civic issue reporting)", "Accept-Language": "en"},
+            headers={"User-Agent": NOMINATIM_USER_AGENT, "Accept-Language": "en"},
             timeout=8.0,
         )
         response.raise_for_status()
@@ -376,9 +377,9 @@ def reverse_geocode(
         return next((str(address[key]).strip() for key in keys if address.get(key)), "")
 
     locality = first_address_value(
-        "neighbourhood", "suburb", "city_district", "quarter", "hamlet", "village", "town", "city", "municipality",
+        "suburb", "neighbourhood", "city_district", "quarter", "hamlet", "town", "village", "city", "municipality",
     )
-    city = first_address_value("city", "town", "municipality")
+    city = first_address_value("city", "town", "municipality", "village")
     district = first_address_value("county", "state_district")
     state = first_address_value("state")
     pin_code = first_address_value("postcode")

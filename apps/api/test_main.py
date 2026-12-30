@@ -241,6 +241,8 @@ def test_reverse_geocode_returns_indian_address_parts_and_jurisdiction(monkeypat
     assert requested[0][1] == {
         "format": "jsonv2", "addressdetails": 1, "lat": 25.6123, "lon": 85.1234,
     }
+    assert requested[0][2]["User-Agent"] == main.NOMINATIM_USER_AGENT
+    assert "https://" in requested[0][2]["User-Agent"]
 
 
 def test_reverse_geocode_returns_empty_optional_address_parts_when_missing(monkeypatch):
@@ -257,6 +259,24 @@ def test_reverse_geocode_returns_empty_optional_address_parts_when_missing(monke
     assert response.status_code == 200
     assert response.json() == {
         "locality": "", "district": "", "state": "", "pin_code": "", "jurisdiction_label": "India",
+    }
+
+
+def test_reverse_geocode_builds_jurisdiction_from_city_district_and_state(monkeypatch):
+    class NominatimResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"address": {"city": "Dhanbad", "state_district": "Dhanbad", "state": "Jharkhand"}}
+
+    monkeypatch.setattr(main.httpx, "get", lambda *args, **kwargs: NominatimResponse())
+    response = client.get("/api/location/reverse?lat=23.7957&lng=86.4304")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "locality": "Dhanbad", "district": "Dhanbad", "state": "Jharkhand", "pin_code": "",
+        "jurisdiction_label": "Dhanbad, Jharkhand",
     }
 
 
