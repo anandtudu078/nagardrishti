@@ -8,6 +8,22 @@ NagarDrishti is a zero-login civic issue reporting and dispatch platform designe
 
 **Live demo:** [nagardrishti-blond.vercel.app](https://nagardrishti-blond.vercel.app)
 
+<p align="center">
+  <img alt="Next.js" src="https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=next.js&logoColor=white">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white">
+  <img alt="Tailwind CSS" src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white">
+  <img alt="Leaflet" src="https://img.shields.io/badge/Leaflet-199900?style=for-the-badge&logo=leaflet&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white">
+  <img alt="Supabase" src="https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white">
+  <img alt="Google Gemini" src="https://img.shields.io/badge/Google_Gemini-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white">
+  <img alt="OpenStreetMap Nominatim" src="https://img.shields.io/badge/OpenStreetMap_Nominatim-7EBC6F?style=for-the-badge&logo=openstreetmap&logoColor=white">
+  <img alt="Resend" src="https://img.shields.io/badge/Resend-000000?style=for-the-badge&logo=resend&logoColor=white">
+  <img alt="Vercel" src="https://img.shields.io/badge/Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white">
+  <img alt="Render" src="https://img.shields.io/badge/Render-46E3B7?style=for-the-badge&logo=render&logoColor=white">
+</p>
+
 The app is jurisdiction-agnostic rather than tied to one municipality. Ticket operations require a configured Supabase project; department email dispatch additionally requires matching office contacts and Resend credentials.
 
 ## Key Features
@@ -21,6 +37,17 @@ The app is jurisdiction-agnostic rather than tied to one municipality. Ticket op
 - **Optional department email:** after a ticket is stored, the API looks up an exact case-insensitive jurisdiction/department match in `department_contacts` and attempts delivery through Resend. Email failure does not invalidate ticket creation; the response includes `email_dispatched`.
 - **Admin dashboard:** the interface has an `X-Admin-Passcode` passcode gate, department and jurisdiction filters, status updates, escalation review, and resolution-proof upload. The API requires the passcode for status mutations and escalation runs. A proof photo is required before a ticket can be marked resolved.
 - **API hardening:** SlowAPI limits ticket creation to 5 requests/minute and tracking lookups to 30 requests/minute per client IP. Base64 image uploads accept JPEG, PNG, or WebP and are capped at 5 MB.
+
+## Screenshots
+
+Add the screenshots below to `docs/screenshots/` using these filenames:
+
+| Preview | Description |
+| --- | --- |
+| ![Citizen report map](docs/screenshots/report-map.png) | Citizen report form with map and location selection. |
+| ![Confirmation and department dispatch](docs/screenshots/confirmation-dispatch.png) | Submission confirmation with routing and dispatch status. |
+| ![Complaint tracking drawer](docs/screenshots/track-drawer.png) | Track drawer showing a complaint's current status and evidence. |
+| ![Admin dashboard](docs/screenshots/admin-dashboard.png) | Admin GIS dashboard with ticket filters and map. |
 
 ## Tech Stack
 
