@@ -5,15 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { api, categoryLabel, departmentForCategory, DEPARTMENTS, type Category, type Department, type Ticket } from "@/lib/api";
 import ComplaintDispatch from "@/components/ComplaintDispatch";
 import LocationControls from "@/components/LocationControls";
-import type { Coordinate } from "@/lib/location";
+import type { Coordinate, ReverseGeocodeResult } from "@/lib/location";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-[300px] animate-pulse rounded-2xl bg-slate-100" /> });
-const categories: Category[] = ["pothole", "garbage", "streetlight", "water", "drainage", "other"];
+const categories: Category[] = ["pothole", "garbage", "streetlight", "water", "drainage", "traffic", "other"];
 
 type CitizenIntakeProps = {
   location: Coordinate | null;
   userLocation: Coordinate | null;
   userAccuracy: number | null;
+  address: ReverseGeocodeResult | null;
   locality: string;
   locationError: string;
   locating: boolean;
@@ -67,12 +68,15 @@ function voterKey(): string {
   return key;
 }
 
-export default function CitizenIntake({ location, userLocation, userAccuracy, locality, locationError, locating, onLocate, onSelect, onLocationChange, onTrackStatus }: CitizenIntakeProps) {
+export default function CitizenIntake({ location, userLocation, userAccuracy, address, locality, locationError, locating, onLocate, onSelect, onLocationChange, onTrackStatus }: CitizenIntakeProps) {
   const [category, setCategory] = useState<Category>("pothole");
   const [department, setDepartment] = useState<Department>(departmentForCategory("pothole"));
   const [departmentManuallySelected, setDepartmentManuallySelected] = useState(false);
   const [summary, setSummary] = useState("");
   const [ward, setWard] = useState("");
+  const [district, setDistrict] = useState("");
+  const [state, setState] = useState("");
+  const [pinCode, setPinCode] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
   const [matches, setMatches] = useState<Ticket[]>([]);
   const [nearbyTickets, setNearbyTickets] = useState<Ticket[]>([]);
@@ -98,6 +102,9 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
     setMapCenter(location);
     setLocalityEdited(false);
     setWard("");
+    setDistrict("");
+    setState("");
+    setPinCode("");
     setChecked(false);
     setCheckedLocation(null);
     setMatches([]);
@@ -140,9 +147,16 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
     if (!location || localityEdited) return;
     if (locality === "Resolving locality…") setWard("");
     else if (locality) {
-      setWard((locality === "Locality unavailable" ? `${location[0].toFixed(5)}, ${location[1].toFixed(5)}` : locality).slice(0, 80));
+      const fallback = locality === "Locality unavailable" ? `${location[0].toFixed(5)}, ${location[1].toFixed(5)}` : locality;
+      setWard((address?.locality || fallback).slice(0, 80));
     }
-  }, [locality, location, localityEdited]);
+  }, [address, locality, location, localityEdited]);
+
+  useEffect(() => {
+    setDistrict(address?.district || "");
+    setState(address?.state || "");
+    setPinCode(address?.pin_code || "");
+  }, [address]);
 
   function commitLocation(point: Coordinate, update: (location: Coordinate) => void) {
     activeLocation.current = point;
@@ -259,7 +273,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
       const jurisdictionLabel = locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" ? locality.trim() : null;
       const ticket = await api<Ticket>("/api/tickets", {
         method: "POST",
-        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), department, jurisdiction_label: jurisdictionLabel, latitude: finalLocation[0], longitude: finalLocation[1], photo_url: photo }),
+        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), district: district.trim() || null, state: state.trim() || null, pin_code: pinCode.trim() || null, department, jurisdiction_label: jurisdictionLabel, latitude: finalLocation[0], longitude: finalLocation[1], photo_url: photo }),
       });
       setTrackingCode(ticket.tracking_code);
       setSubmittedTicket(ticket);
@@ -349,7 +363,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
         <form onSubmit={submit} className="mx-auto flex w-full max-w-xl flex-col gap-4 p-5 sm:p-6 lg:max-w-none">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">Citizen report · {locality || "Choose a locality"}</p>
+              <p className="text-[11px] font-bold uppercase tracking-[.16em] text-leaf">India civic report · {locality || "Choose a locality"}</p>
               <h2 className="mt-1 text-xl font-bold sm:text-2xl">What needs attention?</h2>
             </div>
           </div>
@@ -370,7 +384,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
             </div>
             {submittedTicket?.email_dispatched ? <p role="status" className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✓ Dispatched to department office via email</p> : submittedTicket && <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>}
-            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setWard(""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
+            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setWard(address?.locality || ""); setDistrict(address?.district || ""); setState(address?.state || ""); setPinCode(address?.pin_code || ""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
           </div> : <>
             <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
               {[
@@ -397,8 +411,19 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
             {(step === 2 || (userAccuracy != null && userAccuracy > 5000)) && <LocationControls accuracy={userAccuracy} locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => commitLocation(point, onSelect)} />}
 
             {step === 2 && <div className="space-y-3">
-              <label className="block text-sm font-semibold">Neighborhood / locality
-                <input value={ward} onChange={(event) => { setLocalityEdited(true); setWard(event.target.value); }} required maxLength={80} placeholder="Filled from the selected location" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
+              <label className="block text-sm font-semibold">Ward / Locality
+                <input value={ward} onChange={(event) => { setLocalityEdited(true); setWard(event.target.value); }} required maxLength={80} placeholder="Enter a ward or locality" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-sm font-semibold">District
+                  <input value={district} onChange={(event) => setDistrict(event.target.value)} maxLength={100} placeholder="District not found — enter if known" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
+                </label>
+                <label className="block text-sm font-semibold">State
+                  <input value={state} onChange={(event) => setState(event.target.value)} maxLength={100} placeholder="State not found — enter if known" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
+                </label>
+              </div>
+              <label className="block text-sm font-semibold">PIN code
+                <input value={pinCode} onChange={(event) => setPinCode(event.target.value)} maxLength={20} inputMode="numeric" placeholder="PIN code not found — enter if known" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
               </label>
               <label className="block text-sm font-semibold">Issue category
                 <select value={category} onChange={(event) => { const nextCategory = event.target.value as Category; setCategory(nextCategory); if (!departmentManuallySelected) setDepartment(departmentForCategory(nextCategory)); setChecked(false); setCheckedLocation(null); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
@@ -428,7 +453,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
             </div>}
 
             {step === 3 && <div className="space-y-3">
-              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">{ward || locality || "Locality not set"}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full border border-leaf/20 bg-white px-3 py-1 text-xs font-bold text-leaf">{department}</span>{locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" && <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">{locality}</span>}</div></div>
+              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">{[ward || "Locality not set", district, state, pinCode ? `PIN ${pinCode}` : ""].filter(Boolean).join(" · ")}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full border border-leaf/20 bg-white px-3 py-1 text-xs font-bold text-leaf">{department}</span>{locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" && <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">{locality}</span>}</div></div>
               <label className="block text-sm font-semibold">Send to Department
                 <select value={department} onChange={(event) => { setDepartment(event.target.value as Department); setDepartmentManuallySelected(true); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
                   {DEPARTMENTS.map((item) => <option key={item} value={item}>{item}</option>)}

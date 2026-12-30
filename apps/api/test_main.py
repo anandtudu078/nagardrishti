@@ -183,9 +183,10 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
 def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(monkeypatch):
     ticket = {
         "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
-        "ward": "Central", "status": "resolved", "photo_url": "https://example.test/issue.jpg",
+        "ward": "Central", "district": "Patna", "state": "Bihar", "pin_code": "800001",
+        "status": "resolved", "photo_url": "https://example.test/issue.jpg",
         "resolution_photo_url": "proof.jpg", "latitude": 25.6, "longitude": 85.1,
-        "department": "Roads & Infrastructure", "jurisdiction_label": "Central, Bihar, India",
+        "department": "PWD / Road Construction Department", "jurisdiction_label": "Central, Bihar, India",
         "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-02T10:00:00+00:00",
     }
     database = TrackingSupabase(ticket)
@@ -201,13 +202,72 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
     assert "jurisdiction_label" in database.query.fields
 
 
+def test_reverse_geocode_returns_indian_address_parts_and_jurisdiction(monkeypatch):
+    requested = []
+
+    class NominatimResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "display_name": "Boring Road, Patna, Bihar, India",
+                "address": {
+                    "neighbourhood": "Boring Road",
+                    "county": "Patna",
+                    "state_district": "Patna district",
+                    "state": "Bihar",
+                    "postcode": "800001",
+                    "country": "India",
+                },
+            }
+
+    def reverse_request(url, *, params, headers, timeout):
+        requested.append((url, params, headers, timeout))
+        return NominatimResponse()
+
+    monkeypatch.setattr(main.httpx, "get", reverse_request)
+    response = client.get("/api/location/reverse?lat=25.6123&lng=85.1234")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "locality": "Boring Road",
+        "district": "Patna",
+        "state": "Bihar",
+        "pin_code": "800001",
+        "jurisdiction_label": "Boring Road, Patna, Bihar, India",
+    }
+    assert requested[0][0] == "https://nominatim.openstreetmap.org/reverse"
+    assert requested[0][1] == {
+        "format": "jsonv2", "addressdetails": 1, "lat": 25.6123, "lon": 85.1234,
+    }
+
+
+def test_reverse_geocode_returns_empty_optional_address_parts_when_missing(monkeypatch):
+    class NominatimResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"display_name": "India", "address": {"country": "India"}}
+
+    monkeypatch.setattr(main.httpx, "get", lambda *args, **kwargs: NominatimResponse())
+    response = client.get("/api/location/reverse?lat=25.6123&lng=85.1234")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "locality": "", "district": "", "state": "", "pin_code": "", "jurisdiction_label": "India",
+    }
+
+
 @pytest.mark.parametrize(("category", "department"), [
-    ("pothole", "Roads & Infrastructure"),
-    ("garbage", "Sanitation & Waste Management"),
-    ("streetlight", "Street Lighting & Electrical"),
-    ("water", "Water Supply & Utilities"),
-    ("drainage", "Drainage & Stormwater"),
-    ("other", "General Civic Desk"),
+    ("pothole", "PWD / Road Construction Department"),
+    ("garbage", "Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads)"),
+    ("streetlight", "Electricity Board / DISCOM (Streetlights & Power)"),
+    ("water", "Water Supply / PHED / Jal Board"),
+    ("drainage", "Drainage & Sewerage Board"),
+    ("traffic", "Traffic Police / Transport Department"),
+    ("other", "District Collectorate / DC Office (General Grievance)"),
 ])
 def test_create_ticket_defaults_department_from_category_and_stores_jurisdiction(monkeypatch, category, department):
     database = InsertSupabase()
@@ -231,11 +291,11 @@ def test_create_ticket_accepts_department_override(monkeypatch):
     response = client.post("/api/tickets", json={
         "category": "pothole", "summary": "A civic issue to inspect", "ward": "Local area",
         "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
-        "department": "General Civic Desk",
+        "department": "Traffic Police / Transport Department",
     }, headers={"X-Forwarded-For": "198.51.100.20"})
 
     assert response.status_code == 201
-    assert database.query.values["department"] == "General Civic Desk"
+    assert database.query.values["department"] == "Traffic Police / Transport Department"
 
 
 def test_ticket_creation_reports_email_dispatch_false_without_resend_configuration(monkeypatch):
@@ -256,7 +316,7 @@ def test_ticket_creation_reports_email_dispatch_false_without_resend_configurati
 def test_ticket_creation_dispatches_email_to_case_insensitive_department_contact(monkeypatch):
     database = DispatchSupabase([{
         "jurisdiction_label": "example city, REGION, country",
-        "department": "roads & infrastructure",
+        "department": "pwd / road construction department",
         "contact_email": "roads@example.test",
     }])
     monkeypatch.setattr(main, "supabase", database)
@@ -272,16 +332,20 @@ def test_ticket_creation_dispatches_email_to_case_insensitive_department_contact
     monkeypatch.setattr(main, "httpx", SimpleNamespace(post=send_email), raising=False)
     response = client.post("/api/tickets", json={
         "category": "pothole", "summary": "Broken road near the market", "ward": "Central",
-        "department": "Roads & Infrastructure", "jurisdiction_label": "Example City, Region, Country",
+        "department": "PWD / Road Construction Department", "jurisdiction_label": "Example City, Region, Country",
+        "district": "Example District", "state": "Example State", "pin_code": "800001",
         "latitude": 10.25, "longitude": 20.75, "photo_url": "https://example.test/evidence.jpg",
     }, headers={"X-Forwarded-For": "198.51.100.62"})
 
     assert response.status_code == 201
     ticket = response.json()
     assert ticket["email_dispatched"] is True
+    assert ticket["district"] == "Example District"
+    assert ticket["state"] == "Example State"
+    assert ticket["pin_code"] == "800001"
     assert database.contact_query.filters == {
         "jurisdiction_label": "Example City, Region, Country",
-        "department": "Roads & Infrastructure",
+        "department": "PWD / Road Construction Department",
     }
     assert len(sent) == 1
     message = sent[0]["json"]
@@ -289,21 +353,29 @@ def test_ticket_creation_dispatches_email_to_case_insensitive_department_contact
     assert sent[0]["headers"]["Authorization"] == "Bearer test-resend-key"
     assert message["to"] == ["roads@example.test"]
     assert ticket["tracking_code"] in message["text"]
-    assert "Roads & Infrastructure" in message["text"]
+    assert "PWD / Road Construction Department" in message["text"]
     assert "Example City, Region, Country" in message["text"]
+    assert "Ward / Locality: Central" in message["text"]
+    assert "District: Example District" in message["text"]
+    assert "State: Example State" in message["text"]
+    assert "PIN Code: 800001" in message["text"]
     assert "Broken road near the market" in message["text"]
     assert "10.25, 20.75" in message["text"]
     assert "https://www.google.com/maps/search/?api=1&query=10.25%2C20.75" in message["text"]
     assert "https://example.test/evidence.jpg" in message["text"]
     assert f"https://civic.example.test/?track={ticket['tracking_code']}" in message["text"]
-    assert message["html"]
+    for address_detail in (
+        "Ward / Locality:</strong> Central", "District:</strong> Example District",
+        "State:</strong> Example State", "PIN Code:</strong> 800001",
+    ):
+        assert address_detail in message["html"]
 
 
 @pytest.mark.parametrize("resend_failure", [False, True])
 def test_ticket_creation_still_succeeds_when_contact_or_email_dispatch_fails(monkeypatch, resend_failure):
     contacts = [] if not resend_failure else [{
         "jurisdiction_label": "Example City, Region, Country",
-        "department": "General Civic Desk",
+        "department": "District Collectorate / DC Office (General Grievance)",
         "contact_email": "general@example.test",
     }]
     monkeypatch.setattr(main, "supabase", DispatchSupabase(contacts))
@@ -326,13 +398,13 @@ def test_ticket_creation_still_succeeds_when_contact_or_email_dispatch_fails(mon
 
 def test_ticket_list_filters_by_department_and_jurisdiction(monkeypatch):
     rows = [
-        {"id": "match", "department": "Water Supply & Utilities", "jurisdiction_label": "Springfield, Illinois, United States"},
-        {"id": "other-department", "department": "Roads & Infrastructure", "jurisdiction_label": "Springfield, Illinois, United States"},
-        {"id": "other-area", "department": "Water Supply & Utilities", "jurisdiction_label": "Springfield, Oregon, United States"},
+        {"id": "match", "department": "Water Supply / PHED / Jal Board", "jurisdiction_label": "Springfield, Illinois, United States"},
+        {"id": "other-department", "department": "PWD / Road Construction Department", "jurisdiction_label": "Springfield, Illinois, United States"},
+        {"id": "other-area", "department": "Water Supply / PHED / Jal Board", "jurisdiction_label": "Springfield, Oregon, United States"},
     ]
     monkeypatch.setattr(main, "supabase", RpcUnavailableSupabase(rows))
 
-    response = client.get("/api/tickets?department=Water%20Supply%20%26%20Utilities&jurisdiction=Illinois")
+    response = client.get("/api/tickets?department=Water%20Supply%20%2F%20PHED%20%2F%20Jal%20Board&jurisdiction=Illinois")
 
     assert response.status_code == 200
     assert [ticket["id"] for ticket in response.json()] == ["match"]
@@ -450,6 +522,15 @@ def test_classification_has_safe_local_fallback(monkeypatch):
     assert response.status_code == 200
     assert response.json()["category"] == "pothole"
     assert response.json()["source"] == "local"
+
+
+def test_classification_routes_traffic_signal_issues_to_traffic_category(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    response = client.post("/api/ai/classify", json={"description": "The traffic signal at the crossing is not working"})
+
+    assert response.status_code == 200
+    assert response.json()["category"] == "traffic"
+    assert main.DEPARTMENT_BY_CATEGORY[response.json()["category"]] == "Traffic Police / Transport Department"
 
 
 def test_admin_verification_and_mutations_require_configured_passcode(monkeypatch):

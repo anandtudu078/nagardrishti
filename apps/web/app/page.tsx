@@ -5,7 +5,7 @@ import AdminDashboard from "@/components/AdminDashboard";
 import CitizenIntake from "@/components/CitizenIntake";
 import TrackComplaint from "@/components/TrackComplaint";
 import type { TrackedTicket } from "@/lib/api";
-import { GEOCODE_DEBOUNCE_MS, reverseGeocode, type Coordinate } from "@/lib/location";
+import { GEOCODE_DEBOUNCE_MS, reverseGeocode, type Coordinate, type ReverseGeocodeResult } from "@/lib/location";
 
 type View = "citizen" | "admin";
 
@@ -15,6 +15,7 @@ export default function Home() {
   const [userLocation, setUserLocation] = useState<Coordinate | null>(null);
   const [userAccuracy, setUserAccuracy] = useState<number | null>(null);
   const [locality, setLocality] = useState("");
+  const [address, setAddress] = useState<ReverseGeocodeResult | null>(null);
   const [locationError, setLocationError] = useState("");
   const [locating, setLocating] = useState(false);
   const [trackPanelOpen, setTrackPanelOpen] = useState(false);
@@ -38,7 +39,10 @@ export default function Home() {
         const point: Coordinate = [position.coords.latitude, position.coords.longitude];
         setUserLocation(point);
         setUserAccuracy(position.coords.accuracy);
-        if (explicit || !manualLocation.current) setLocation(point);
+        if (explicit || !manualLocation.current) {
+          setLocation(point);
+          setAddress(null);
+        }
         if (explicit || !manualLocation.current) setLocality("Resolving locality…");
         setLocationError("");
         setLocating(false);
@@ -61,6 +65,7 @@ export default function Home() {
     locationRequest.current += 1;
     manualLocation.current = true;
     setLocation(point);
+    setAddress(null);
     setLocality("Resolving locality…");
     setLocationError("");
     setLocating(false);
@@ -87,14 +92,19 @@ export default function Home() {
   useEffect(() => {
     if (!location) {
       setLocality("");
+      setAddress(null);
       return;
     }
     setLocality("Resolving locality…");
+    setAddress(null);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       void reverseGeocode(location, controller.signal)
-        .then((label) => {
-          if (!controller.signal.aborted) setLocality(label);
+        .then((result) => {
+          if (!controller.signal.aborted) {
+            setAddress(result);
+            setLocality(result.jurisdiction_label || "Locality unavailable");
+          }
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
@@ -138,10 +148,10 @@ export default function Home() {
       <div className="mx-auto w-full max-w-7xl min-w-0 overflow-x-clip px-3 pb-8 pt-4 sm:px-6 sm:pb-12 sm:pt-6 lg:px-8">
         <div className={`mb-6 flex flex-wrap items-end justify-between gap-3 ${view === "citizen" ? "max-sm:hidden" : ""}`}>
           <div><p className="text-xs font-bold uppercase tracking-[.18em] text-leaf">{locality || (location ? "Resolving locality…" : "Location not set")}</p><h1 className="mt-1 text-2xl font-bold sm:text-3xl">{view === "citizen" ? "Make your neighborhood count." : "Local action, at a glance."}</h1></div>
-          <span className="rounded-full border border-emerald-900/10 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600">Live community reports</span>
+          <span className="rounded-full border border-emerald-900/10 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600">Community reports across India</span>
         </div>
         {view === "citizen"
-          ? <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
+          ? <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} address={address} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
           : <AdminDashboard location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />}
       </div>
       <footer className={`border-t border-emerald-950/10 bg-white py-5 text-center text-xs text-slate-500 ${view === "citizen" ? "max-sm:hidden" : ""}`}>Built for communities who care about the place they call home.</footer>

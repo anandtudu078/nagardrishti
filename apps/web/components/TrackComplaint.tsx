@@ -85,7 +85,12 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
               <span className="rounded-full border border-leaf/20 bg-white px-3 py-1.5 text-xs font-bold capitalize text-leaf">{statusLabel(ticket.status)}</span>
             </div>
             <p className="mt-2 text-sm text-slate-700">{ticket.summary}</p>
-            <p className="mt-2 text-xs text-slate-600">{ticket.ward}</p>
+            <p className="mt-2 text-xs text-slate-600">{[
+              ticket.ward ? `Ward / Locality: ${ticket.ward}` : "",
+              ticket.district ? `District: ${ticket.district}` : "",
+              ticket.state ? `State: ${ticket.state}` : "",
+              ticket.pin_code ? `PIN: ${ticket.pin_code}` : "",
+            ].filter(Boolean).join(" · ")}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <span className="rounded-full border border-leaf/20 bg-white px-3 py-1.5 text-xs font-bold text-leaf">{ticket.department}</span>
               {ticket.jurisdiction_label && <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">{ticket.jurisdiction_label}</span>}

@@ -23,7 +23,7 @@ type AdminDashboardProps = {
 type QuickFilter = "all" | "road" | "waste" | "water" | "streetlight" | "escalated";
 const quickFilters: Array<{ key: QuickFilter; label: string }> = [
   { key: "all", label: "All" },
-  { key: "road", label: "Road" },
+  { key: "road", label: "Road / Traffic" },
   { key: "waste", label: "Waste" },
   { key: "water", label: "Water" },
   { key: "streetlight", label: "Streetlight" },
@@ -205,7 +205,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
   const wards = useMemo(() => Array.from(new Set(tickets.map((ticket) => ticket.ward))).sort(), [tickets]);
   const visibleTickets = useMemo(() => tickets.filter((ticket) => {
     if (quickFilter === "all") return true;
-    if (quickFilter === "road") return ticket.category === "pothole";
+    if (quickFilter === "road") return ticket.category === "pothole" || ticket.category === "traffic";
     if (quickFilter === "waste") return ticket.category === "garbage";
     if (quickFilter === "water") return ticket.category === "water";
     if (quickFilter === "streetlight") return ticket.category === "streetlight";

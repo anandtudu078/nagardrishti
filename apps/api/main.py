@@ -26,31 +26,33 @@ from starlette.responses import JSONResponse
 
 load_dotenv()
 
-Category = Literal["pothole", "garbage", "streetlight", "water", "drainage", "other"]
+Category = Literal["pothole", "garbage", "streetlight", "water", "drainage", "traffic", "other"]
 Department = Literal[
-    "Roads & Infrastructure",
-    "Sanitation & Waste Management",
-    "Street Lighting & Electrical",
-    "Water Supply & Utilities",
-    "Drainage & Stormwater",
-    "General Civic Desk",
+    "Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads)",
+    "PWD / Road Construction Department",
+    "Electricity Board / DISCOM (Streetlights & Power)",
+    "Water Supply / PHED / Jal Board",
+    "Drainage & Sewerage Board",
+    "Traffic Police / Transport Department",
+    "District Collectorate / DC Office (General Grievance)",
 ]
 TicketStatus = Literal["pending", "in_progress", "escalated", "resolved"]
-CATEGORIES = {"pothole", "garbage", "streetlight", "water", "drainage", "other"}
+CATEGORIES = {"pothole", "garbage", "streetlight", "water", "drainage", "traffic", "other"}
 DEPARTMENT_BY_CATEGORY: dict[Category, Department] = {
-    "pothole": "Roads & Infrastructure",
-    "garbage": "Sanitation & Waste Management",
-    "streetlight": "Street Lighting & Electrical",
-    "water": "Water Supply & Utilities",
-    "drainage": "Drainage & Stormwater",
-    "other": "General Civic Desk",
+    "pothole": "PWD / Road Construction Department",
+    "garbage": "Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads)",
+    "streetlight": "Electricity Board / DISCOM (Streetlights & Power)",
+    "water": "Water Supply / PHED / Jal Board",
+    "drainage": "Drainage & Sewerage Board",
+    "traffic": "Traffic Police / Transport Department",
+    "other": "District Collectorate / DC Office (General Grievance)",
 }
 TICKET_FIELDS = (
-    "id,tracking_code,category,summary,ward,department,jurisdiction_label,status,latitude,longitude,photo_url,"
+    "id,tracking_code,category,summary,ward,district,state,pin_code,department,jurisdiction_label,status,latitude,longitude,photo_url,"
     "resolution_photo_url,upvote_count,created_at,escalated_at,resolved_at"
 )
 TRACKING_FIELDS = (
-    "tracking_code,category,summary,ward,department,jurisdiction_label,status,photo_url,resolution_photo_url,"
+    "tracking_code,category,summary,ward,district,state,pin_code,department,jurisdiction_label,status,photo_url,resolution_photo_url,"
     "latitude,longitude,created_at,updated_at"
 )
 logger = logging.getLogger(__name__)
@@ -88,6 +90,9 @@ class TicketCreate(BaseModel):
     category: Category
     summary: str = Field(min_length=5, max_length=500)
     ward: str = Field(min_length=1, max_length=80)
+    district: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    pin_code: str | None = Field(default=None, max_length=20)
     department: Department | None = None
     jurisdiction_label: str | None = Field(default=None, max_length=200)
     latitude: float = Field(ge=-90, le=90)
@@ -278,12 +283,20 @@ def _dispatch_ticket_email(ticket: dict[str, Any]) -> bool:
         summary = str(ticket.get("summary") or "Civic issue reported")
         category = str(ticket.get("category") or "other")
         jurisdiction = str(ticket.get("jurisdiction_label") or "Not specified")
+        ward = str(ticket.get("ward") or "Not specified")
+        district = str(ticket.get("district") or "Not specified")
+        state = str(ticket.get("state") or "Not specified")
+        pin_code = str(ticket.get("pin_code") or "Not specified")
         coordinates = f"{latitude}, {longitude}"
 
         text = "\n".join([
             f"New civic complaint: {tracking_code}",
             f"Department: {department}",
             f"Jurisdiction: {jurisdiction}",
+            f"Ward / Locality: {ward}",
+            f"District: {district}",
+            f"State: {state}",
+            f"PIN Code: {pin_code}",
             f"AI category: {category}",
             f"AI summary: {summary}",
             f"Exact coordinates (latitude, longitude): {coordinates}",
@@ -296,6 +309,10 @@ def _dispatch_ticket_email(ticket: dict[str, Any]) -> bool:
             "<ul>",
             f"<li><strong>Department:</strong> {html.escape(department)}</li>",
             f"<li><strong>Jurisdiction:</strong> {html.escape(jurisdiction)}</li>",
+            f"<li><strong>Ward / Locality:</strong> {html.escape(ward)}</li>",
+            f"<li><strong>District:</strong> {html.escape(district)}</li>",
+            f"<li><strong>State:</strong> {html.escape(state)}</li>",
+            f"<li><strong>PIN Code:</strong> {html.escape(pin_code)}</li>",
             f"<li><strong>AI category:</strong> {html.escape(category)}</li>",
             f"<li><strong>AI summary:</strong> {html.escape(summary)}</li>",
             f"<li><strong>Exact coordinates (latitude, longitude):</strong> {html.escape(coordinates)}</li>",
@@ -329,6 +346,55 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "mode": "supabase" if supabase is not None else "unavailable",
         "gemini_enabled": bool(os.getenv("GEMINI_API_KEY")),
+    }
+
+
+@app.get("/api/location/reverse")
+def reverse_geocode(
+    lat: float = Query(ge=-90, le=90),
+    lng: float = Query(ge=-180, le=180),
+) -> dict[str, str]:
+    try:
+        response = httpx.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"format": "jsonv2", "addressdetails": 1, "lat": lat, "lon": lng},
+            headers={"User-Agent": "NagarDrishti/1.0 (civic issue reporting)", "Accept-Language": "en"},
+            timeout=8.0,
+        )
+        response.raise_for_status()
+        result = response.json()
+    except Exception as exc:
+        logger.exception("Nominatim reverse geocoding failed")
+        raise HTTPException(status_code=502, detail="Location lookup is temporarily unavailable") from exc
+
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=502, detail="Location lookup returned an invalid response")
+    raw_address = result.get("address")
+    address = raw_address if isinstance(raw_address, dict) else {}
+
+    def first_address_value(*keys: str) -> str:
+        return next((str(address[key]).strip() for key in keys if address.get(key)), "")
+
+    locality = first_address_value(
+        "neighbourhood", "suburb", "city_district", "quarter", "hamlet", "village", "town", "city", "municipality",
+    )
+    city = first_address_value("city", "town", "municipality")
+    district = first_address_value("county", "state_district")
+    state = first_address_value("state")
+    pin_code = first_address_value("postcode")
+    country = first_address_value("country")
+    jurisdiction_parts: list[str] = []
+    for part in (locality, city, district, state, country):
+        if part and part.casefold() not in {existing.casefold() for existing in jurisdiction_parts}:
+            jurisdiction_parts.append(part)
+    jurisdiction_label = ", ".join(jurisdiction_parts) or str(result.get("display_name") or "")
+
+    return {
+        "locality": locality,
+        "district": district,
+        "state": state,
+        "pin_code": pin_code,
+        "jurisdiction_label": jurisdiction_label[:200],
     }
 
 
@@ -412,7 +478,7 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
             from google.genai import types
 
             content: list[Any] = [
-                "Inspect the civic issue photo and user note. Return only JSON with category (one of pothole, garbage, streetlight, water, drainage, other), summary (short plain text), and confidence (0 to 1).",
+                "Inspect the civic issue photo and user note in India. Return only JSON with category (one of pothole, garbage, streetlight, water, drainage, traffic, other), summary (short plain text), and confidence (0 to 1). Classify road surface damage and potholes as pothole; uncollected waste as garbage; public street lighting or power faults as streetlight; water supply leaks or outages as water; blocked drains or sewer overflow as drainage; traffic signals, road signs, crossings, or traffic safety/transport issues as traffic; and other matters as other. Department routing is: pothole -> PWD / Road Construction Department; garbage -> Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads); streetlight -> Electricity Board / DISCOM (Streetlights & Power); water -> Water Supply / PHED / Jal Board; drainage -> Drainage & Sewerage Board; traffic -> Traffic Police / Transport Department; other -> District Collectorate / DC Office (General Grievance).",
                 f"User note: {request.description.strip() or 'No note supplied.'}",
             ]
             if request.photo_url:
@@ -442,6 +508,7 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
     if not used_ai:
         text = f"{request.description}".lower()
         keywords = {
+            "traffic": ("traffic", "signal", "sign", "crossing", "transport"),
             "pothole": ("pothole", "road", "crater"),
             "garbage": ("garbage", "trash", "waste", "rubbish"),
             "streetlight": ("light", "lamp", "streetlight"),
@@ -483,6 +550,9 @@ def create_ticket(request: Request, ticket_request: TicketCreate) -> dict[str, A
         "category": ticket_request.category,
         "summary": ticket_request.summary.strip(),
         "ward": ticket_request.ward.strip(),
+        "district": (ticket_request.district or "").strip() or None,
+        "state": (ticket_request.state or "").strip() or None,
+        "pin_code": (ticket_request.pin_code or "").strip() or None,
         "department": ticket_request.department or DEPARTMENT_BY_CATEGORY[ticket_request.category],
         "jurisdiction_label": (ticket_request.jurisdiction_label.strip() or None) if ticket_request.jurisdiction_label else None,
         "status": "pending",

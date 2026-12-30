@@ -4,7 +4,7 @@
 
 ## Overview & Live Demo
 
-NagarDrishti is a zero-login civic issue reporting and dispatch platform designed for cities and jurisdictions worldwide. Citizens can report an issue with a photo and location, follow it with a shareable tracking code, and send a formal grievance; administrators can review and update tickets from a map-based dashboard.
+NagarDrishti is an India-first, zero-login civic issue reporting and dispatch platform for towns and cities across all Indian states. Citizens can report an issue with a photo and location, follow it with a shareable tracking code, and send a formal grievance to the relevant Indian civic body; administrators can review and update tickets from a map-based dashboard.
 
 **Live demo:** [nagardrishti-blond.vercel.app](https://nagardrishti-blond.vercel.app)
 
@@ -24,16 +24,16 @@ NagarDrishti is a zero-login civic issue reporting and dispatch platform designe
   <img alt="Render" src="https://img.shields.io/badge/Render-46E3B7?style=for-the-badge&logo=render&logoColor=white">
 </p>
 
-The app is jurisdiction-agnostic rather than tied to one municipality. Ticket operations require a configured Supabase project; department email dispatch additionally requires matching office contacts and Resend credentials.
+The app is designed for localities across India rather than one municipality or state. Ticket operations require a configured Supabase project; department email dispatch additionally requires matching office contacts and Resend credentials.
 
 ## Key Features
 
 - **Zero-login citizen reporting:** a focused Photo → GPS/Pin → Submit flow with browser geolocation, manual location search, draggable map pin, and optional Web Speech API voice notes.
-- **AI-assisted triage:** Google Gemini returns structured category, summary, and confidence data. Category-based department routing is preselected and citizens can override it before submission: pothole → Roads & Infrastructure, garbage → Sanitation & Waste Management, streetlight → Street Lighting & Electrical, water → Water Supply & Utilities, drainage → Drainage & Stormwater, and other → General Civic Desk. A local classification fallback is available when Gemini is not configured or reachable.
-- **Jurisdiction-aware routing:** OpenStreetMap Nominatim reverse geocoding provides a live `jurisdiction_label`; the app does not hardcode a city or state.
+- **AI-assisted Indian civic triage:** Google Gemini returns structured category, summary, and confidence data. Category-based routing is preselected and citizens can override it before submission: pothole → PWD / Road Construction Department; garbage → Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads); streetlight → Electricity Board / DISCOM (Streetlights & Power); water → Water Supply / PHED / Jal Board; drainage → Drainage & Sewerage Board; traffic and transport → Traffic Police / Transport Department; other → District Collectorate / DC Office (General Grievance). A local classification fallback is available when Gemini is not configured or reachable.
+- **India-locality routing:** OpenStreetMap Nominatim reverse geocoding pre-fills editable Ward / Locality, District, State, and PIN fields and provides a live `jurisdiction_label`; these address parts are stored with tickets and included in formal letters and Resend dispatch. No city or state is hardcoded.
 - **Interactive map:** Leaflet supports street and satellite layers, draggable pins, ticket markers, nearby ticket refresh, and desktop-safe page scrolling.
 - **Duplicate prevention and community input:** PostGIS checks for nearby reports using `ST_DWithin`, with a default 50 m radius; citizens can upvote an existing report.
-- **Tracking and complaint dispatch:** shareable `/?track=<code>` links open the Track drawer. Confirmation and tracking views include copyable formal grievance text and an email-draft fallback.
+- **Tracking and complaint dispatch:** shareable `/?track=<code>` links open the Track drawer. Confirmation and tracking views include an Indian formal grievance letter addressed to the concerned officer and department, with tracking ID, category, location, Google Maps link, evidence photo URL, and shareable tracking link; an email-draft fallback is included.
 - **Optional department email:** after a ticket is stored, the API looks up an exact case-insensitive jurisdiction/department match in `department_contacts` and attempts delivery through Resend. Email failure does not invalidate ticket creation; the response includes `email_dispatched`.
 - **Admin dashboard:** the interface has an `X-Admin-Passcode` passcode gate, department and jurisdiction filters, status updates, escalation review, and resolution-proof upload. The API requires the passcode for status mutations and escalation runs. A proof photo is required before a ticket can be marked resolved.
 - **API hardening:** SlowAPI limits ticket creation to 5 requests/minute and tracking lookups to 30 requests/minute per client IP. Base64 image uploads accept JPEG, PNG, or WebP and are capped at 5 MB.
@@ -60,7 +60,7 @@ Add the screenshots below to `docs/screenshots/` using these filenames:
 | Database | Supabase PostgreSQL with PostGIS |
 | Image storage | Supabase Storage is available in the platform; the current app accepts image data URLs or HTTPS photo references and does not implement a Storage upload flow |
 | Image classification | Google Gemini API via the Google GenAI SDK |
-| Geocoding | OpenStreetMap Nominatim, called by the browser client |
+| Geocoding | OpenStreetMap Nominatim; reverse lookup via FastAPI and forward search from the browser |
 | Department email | Resend |
 | Web hosting | Vercel (`apps/web`) |
 | API hosting | Render (`apps/api`) |
@@ -72,10 +72,12 @@ Citizen / Admin browser
   |  report, track, filter, and admin requests
   v
 Next.js client (Vercel) --------------------------> OpenStreetMap Nominatim
-  |  photo + coordinates + ticket operations          reverse/forward geocoding
+  |  forward locality search                            forward geocoding
   v
 FastAPI service (Render)
   |-- classify photo/note -------------------------> Google Gemini (optional)
+  |-- reverse-geocode pin --------------------------> OpenStreetMap Nominatim
+  |                                                    locality, district, state, PIN
   |-- save/query tickets and nearby matches -------> Supabase PostgreSQL + PostGIS
   |                                                    GEOGRAPHY(POINT, 4326)
   |                                                    ST_DWithin / ticket data
@@ -127,6 +129,8 @@ supabase/
     002_ticket_tracking_updated_at.sql
     003_ticket_department_jurisdiction.sql
     004_department_contacts.sql
+    005_india_departments_and_traffic.sql
+    006_ticket_indian_address.sql
 ```
 
 ## Environment Variables
@@ -161,9 +165,9 @@ Copy the templates to local environment files and provide secrets only in local 
 
 ## Database Schema
 
-Apply the SQL files in `supabase/migrations` in numeric order. The API requires the configured Supabase database for ticket operations and does not substitute hardcoded ticket fixtures.
+Apply the SQL files in `supabase/migrations` in numeric order, including `005_india_departments_and_traffic.sql` for Indian department routing and `006_ticket_indian_address.sql` for district, state, and PIN fields. The reverse-geocode endpoint returns Nominatim's locality, district, state, and postcode alongside `jurisdiction_label`; the citizen can edit these values before they are stored with a ticket. The API requires the configured Supabase database for ticket operations and does not substitute hardcoded ticket fixtures.
 
-- **`public.tickets`** stores `id`, unique `tracking_code`, `category`, `summary`, `ward`, `department`, `jurisdiction_label`, `status`, latitude/longitude, PostGIS `location` as `GEOGRAPHY(POINT, 4326)`, evidence and resolution photo references, `upvote_count`, and created/updated/escalated/resolved timestamps. A GIST index supports spatial queries. A database constraint prevents `resolved` status without `resolution_photo_url`.
+- **`public.tickets`** stores `id`, unique `tracking_code`, `category`, `summary`, `ward`/locality, optional `district`, `state`, and `pin_code`, `department`, `jurisdiction_label`, `status`, latitude/longitude, PostGIS `location` as `GEOGRAPHY(POINT, 4326)`, evidence and resolution photo references, `upvote_count`, and created/updated/escalated/resolved timestamps. A GIST index supports spatial queries. A database constraint prevents `resolved` status without `resolution_photo_url`.
 - **`public.ticket_upvotes`** stores a ticket and voter key, with a unique ticket/voter constraint and a trigger that maintains `tickets.upvote_count`.
 - **`public.department_contacts`** maps `jurisdiction_label` and `department` to `contact_email`. A unique index on lowercase jurisdiction and department supports case-insensitive matching for email dispatch.
 - **`public.find_nearby_tickets`** is the PostGIS RPC used for nearby and duplicate queries. The duplicate-check API defaults to 50 m and accepts a bounded configurable radius.

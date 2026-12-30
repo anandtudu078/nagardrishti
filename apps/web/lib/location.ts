@@ -1,4 +1,14 @@
+import { api } from "@/lib/api";
+
 export type Coordinate = [number, number];
+
+export type ReverseGeocodeResult = {
+  locality: string;
+  district: string;
+  state: string;
+  pin_code: string;
+  jurisdiction_label: string;
+};
 
 export type NominatimResult = {
   place_id: number;
@@ -11,7 +21,7 @@ export type NominatimResult = {
 const nominatim = "https://nominatim.openstreetmap.org";
 export const GEOCODE_DEBOUNCE_MS = 400;
 
-const reverseCache = new Map<string, string>();
+const reverseCache = new Map<string, ReverseGeocodeResult>();
 const searchCache = new Map<string, NominatimResult[]>();
 
 function ensureNotAborted(signal?: AbortSignal): void {
@@ -29,27 +39,18 @@ export function localityLabel(address?: Record<string, string>, fallback = ""): 
   return label.join(", ") || fallback;
 }
 
-export async function reverseGeocode([latitude, longitude]: Coordinate, signal?: AbortSignal): Promise<string> {
+export async function reverseGeocode([latitude, longitude]: Coordinate, signal?: AbortSignal): Promise<ReverseGeocodeResult> {
   ensureNotAborted(signal);
   const cacheKey = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
   if (reverseCache.has(cacheKey)) return reverseCache.get(cacheKey)!;
   const params = new URLSearchParams({
-    format: "jsonv2",
-    addressdetails: "1",
     lat: String(latitude),
-    lon: String(longitude),
+    lng: String(longitude),
   });
-  const response = await fetch(`${nominatim}/reverse?${params}`, {
-    headers: { "Accept-Language": "en" },
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) throw new Error("Could not resolve this locality.");
-  const result = await response.json() as NominatimResult;
+  const result = await api<ReverseGeocodeResult>(`/api/location/reverse?${params}`, { signal });
   ensureNotAborted(signal);
-  const label = localityLabel(result.address, result.display_name);
-  reverseCache.set(cacheKey, label);
-  return label;
+  reverseCache.set(cacheKey, result);
+  return result;
 }
 
 export async function searchLocalities(query: string, signal?: AbortSignal): Promise<NominatimResult[]> {

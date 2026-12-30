@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import type { TrackedTicket } from "@/lib/api";
+import { categoryLabel, type TrackedTicket } from "@/lib/api";
 
 type ComplaintDispatchProps = {
-  ticket: Pick<TrackedTicket, "tracking_code" | "department" | "jurisdiction_label" | "summary" | "latitude" | "longitude" | "photo_url">;
+  ticket: Pick<TrackedTicket, "tracking_code" | "category" | "ward" | "district" | "state" | "pin_code" | "department" | "jurisdiction_label" | "summary" | "latitude" | "longitude" | "photo_url">;
 };
 
 function trackingLink(ticket: ComplaintDispatchProps["ticket"]): string {
@@ -14,23 +14,39 @@ function trackingLink(ticket: ComplaintDispatchProps["ticket"]): string {
 function formalLetter(ticket: ComplaintDispatchProps["ticket"]): string {
   const mapLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${ticket.latitude},${ticket.longitude}`)}`;
   const shareLink = trackingLink(ticket);
+  const area = ticket.jurisdiction_label || "Locality / District / State not specified";
+  const address = [ticket.ward, ticket.district, ticket.state].filter(Boolean).join(", ") || "Address not specified";
   return [
     `Subject: Formal civic grievance — ${ticket.tracking_code}`,
     "",
-    `To the ${ticket.department},`,
+    "To,",
+    "The Concerned Officer,",
+    ticket.department,
+    address,
+    `PIN Code: ${ticket.pin_code || "Not provided"}`,
     "",
-    "I am writing to formally request review and action on the civic issue reported below.",
+    "Respected Sir/Madam,",
     "",
-    `Tracking code: ${ticket.tracking_code}`,
+    "I am submitting this formal grievance and request your review and necessary action on the issue reported below.",
+    "",
+    `Tracking ID: ${ticket.tracking_code}`,
+    `Issue Category: ${categoryLabel(ticket.category)}`,
     `Department: ${ticket.department}`,
-    `Jurisdiction: ${ticket.jurisdiction_label || "Not specified"}`,
-    `Issue summary: ${ticket.summary}`,
-    `Exact coordinates (latitude, longitude): ${ticket.latitude}, ${ticket.longitude}`,
-    `Google Maps location: ${mapLink}`,
-    `Evidence photo: ${ticket.photo_url || "Not provided"}`,
-    `Track this complaint: ${shareLink}`,
+    `Locality / District / State: ${area}`,
+    `Ward / Locality: ${ticket.ward || "Not provided"}`,
+    `District: ${ticket.district || "Not provided"}`,
+    `State: ${ticket.state || "Not provided"}`,
+    `PIN Code: ${ticket.pin_code || "Not provided"}`,
+    `Issue Summary: ${ticket.summary}`,
+    `Location (latitude, longitude): ${ticket.latitude}, ${ticket.longitude}`,
+    `Google Maps link: ${mapLink}`,
+    `Evidence Photo URL: ${ticket.photo_url || "Not provided"}`,
+    `Shareable Tracking Link: ${shareLink}`,
     "",
-    "Please acknowledge this grievance and share the action taken. Thank you.",
+    "Kindly acknowledge this grievance and share the action taken.",
+    "",
+    "Yours faithfully,",
+    "A concerned resident",
   ].join("\n");
 }
 

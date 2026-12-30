@@ -1,23 +1,25 @@
-export type Category = "pothole" | "garbage" | "streetlight" | "water" | "drainage" | "other";
+export type Category = "pothole" | "garbage" | "streetlight" | "water" | "drainage" | "traffic" | "other";
 export const DEPARTMENTS = [
-  "Roads & Infrastructure",
-  "Sanitation & Waste Management",
-  "Street Lighting & Electrical",
-  "Water Supply & Utilities",
-  "Drainage & Stormwater",
-  "General Civic Desk",
+  "Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads)",
+  "PWD / Road Construction Department",
+  "Electricity Board / DISCOM (Streetlights & Power)",
+  "Water Supply / PHED / Jal Board",
+  "Drainage & Sewerage Board",
+  "Traffic Police / Transport Department",
+  "District Collectorate / DC Office (General Grievance)",
 ] as const;
 export type Department = (typeof DEPARTMENTS)[number];
 export type TicketStatus = "pending" | "in_progress" | "escalated" | "resolved";
 
 export function departmentForCategory(category: Category): Department {
   const departments: Record<Category, Department> = {
-    pothole: "Roads & Infrastructure",
-    garbage: "Sanitation & Waste Management",
-    streetlight: "Street Lighting & Electrical",
-    water: "Water Supply & Utilities",
-    drainage: "Drainage & Stormwater",
-    other: "General Civic Desk",
+    pothole: "PWD / Road Construction Department",
+    garbage: "Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads)",
+    streetlight: "Electricity Board / DISCOM (Streetlights & Power)",
+    water: "Water Supply / PHED / Jal Board",
+    drainage: "Drainage & Sewerage Board",
+    traffic: "Traffic Police / Transport Department",
+    other: "District Collectorate / DC Office (General Grievance)",
   };
   return departments[category];
 }
@@ -28,6 +30,9 @@ export type Ticket = {
   category: Category;
   summary: string;
   ward: string;
+  district?: string | null;
+  state?: string | null;
+  pin_code?: string | null;
   department: Department;
   jurisdiction_label: string | null;
   status: TicketStatus;
@@ -43,7 +48,7 @@ export type Ticket = {
   distance_m?: number;
 };
 
-export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary" | "ward" | "department" | "jurisdiction_label" | "status" | "photo_url" | "resolution_photo_url" | "latitude" | "longitude" | "created_at"> & {
+export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary" | "ward" | "district" | "state" | "pin_code" | "department" | "jurisdiction_label" | "status" | "photo_url" | "resolution_photo_url" | "latitude" | "longitude" | "created_at"> & {
   updated_at: string;
 };
 
@@ -75,5 +80,7 @@ export function statusLabel(status: TicketStatus): string {
 }
 
 export function categoryLabel(category: Category): string {
-  return category === "other" ? "Other" : category.charAt(0).toUpperCase() + category.slice(1);
+  if (category === "other") return "Other";
+  if (category === "traffic") return "Traffic / Transport";
+  return category.charAt(0).toUpperCase() + category.slice(1);
 }

@@ -72,8 +72,8 @@ export default function LocationControls({ locality, accuracy, locationError, lo
         </button>
       </div>
       <form onSubmit={(event) => { event.preventDefault(); setSearchRevision((revision) => revision + 1); }} className="flex flex-col gap-2 md:flex-row">
-        <label className="sr-only" htmlFor="location-search">Search a city or neighborhood</label>
-        <input id="location-search" value={query} onChange={(event) => { setQuery(event.target.value); setResults([]); }} placeholder="Search a city or neighborhood" className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-leaf" />
+        <label className="sr-only" htmlFor="location-search">Search an Indian city, town, or locality</label>
+        <input id="location-search" value={query} onChange={(event) => { setQuery(event.target.value); setResults([]); }} placeholder="Search an Indian city, town, or locality" className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-leaf" />
         <button type="submit" disabled={!query.trim()} className="tap-target w-full rounded-xl bg-ink px-3 text-xs font-bold text-white md:w-auto">{searching ? "Searching…" : "Search"}</button>
       </form>
       {locationError && <div role="status" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-950"><p className="font-bold">Location needs attention</p><p className="mt-1">{locationError}</p><p className="mt-1">Retry with Locate Me, search for a place above, or tap the map to drop a pin manually.</p></div>}
