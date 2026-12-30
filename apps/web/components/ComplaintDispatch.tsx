@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import { categoryLabel, type TrackedTicket } from "@/lib/api";
+import Toast from "@/components/Toast";
 
 type ComplaintDispatchProps = {
   ticket: Pick<TrackedTicket, "tracking_code" | "category" | "ward" | "district" | "state" | "pin_code" | "department" | "jurisdiction_label" | "summary" | "latitude" | "longitude" | "photo_url">;
@@ -53,6 +55,12 @@ function formalLetter(ticket: ComplaintDispatchProps["ticket"]): string {
 export default function ComplaintDispatch({ ticket }: ComplaintDispatchProps) {
   const [message, setMessage] = useState("");
 
+  useEffect(() => {
+    if (!message) return;
+    const timeout = window.setTimeout(() => setMessage(""), 4200);
+    return () => window.clearTimeout(timeout);
+  }, [message]);
+
   async function copy(value: string, success: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -70,10 +78,10 @@ export default function ComplaintDispatch({ ticket }: ComplaintDispatchProps) {
 
   return (
     <div className="space-y-2">
-      <button type="button" onClick={() => void copy(trackingLink(ticket), "Tracking link copied.")} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">Copy Tracking Link</button>
-      <button type="button" onClick={() => void copy(formalLetter(ticket), "Formal complaint letter copied.")} className="tap-target w-full rounded-xl border border-slate-200 px-4 text-sm font-bold text-ink hover:bg-sand">Copy Formal Letter</button>
-      <button type="button" onClick={openEmailDraft} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white hover:bg-leaf">Open Email Draft</button>
-      {message && <p role="status" className="text-xs font-semibold text-slate-600">{message}</p>}
+      <motion.button type="button" onClick={() => void copy(trackingLink(ticket), "Tracking link copied.")} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 text-sm font-bold text-leaf hover:bg-indigo-100">Copy Tracking Link</motion.button>
+      <motion.button type="button" onClick={() => void copy(formalLetter(ticket), "Formal complaint letter copied.")} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full rounded-xl border border-slate-200 px-4 text-sm font-bold text-ink hover:bg-slate-50">Copy Formal Letter</motion.button>
+      <motion.button type="button" onClick={openEmailDraft} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white hover:bg-indigo-700">Open Email Draft</motion.button>
+      <Toast message={message} />
     </div>
   );
 }

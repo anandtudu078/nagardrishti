@@ -8,6 +8,7 @@ import exifr from "exifr";
 import { api, categoryLabel, departmentForCategory, DEPARTMENTS, type Category, type Department, type Ticket } from "@/lib/api";
 import ComplaintDispatch from "@/components/ComplaintDispatch";
 import LocationControls from "@/components/LocationControls";
+import Toast from "@/components/Toast";
 import type { Coordinate, ReverseGeocodeResult } from "@/lib/location";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-[300px] animate-pulse rounded-2xl bg-slate-100" /> });
@@ -214,6 +215,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   async function pickPhoto(file?: File, source: "camera" | "gallery" = "gallery") {
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type.toLowerCase())) return setMessage("Choose a JPEG, PNG, or WebP image.");
+    setMessage("");
     setPhotoProcessing(true);
     setPhoto(null);
     setPhotoFile(null);
@@ -232,11 +234,12 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
       const dataUrl = await photoDataUrl(compressedFile);
       setPhotoFile(compressedFile);
       setPhoto(dataUrl);
-      setPhotoOptimization(`Photo optimized: ${(file.size / (1024 * 1024)).toFixed(2)} MB → ${Math.max(1, Math.round(compressedFile.size / 1024))} KB`);
+      const optimizationNote = `Photo optimized: ${(file.size / (1024 * 1024)).toFixed(2)} MB → ${Math.max(1, Math.round(compressedFile.size / 1024))} KB`;
+      setPhotoOptimization(optimizationNote);
+      setMessage(optimizationNote);
       setChecked(false);
       setStep(2);
       await classifyPhoto(dataUrl);
-      setMessage("");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load photo.");
     } finally {
@@ -469,7 +472,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   const flowKey = trackingCode ? "received" : step === 1 ? "snap" : "review";
 
   return (
-    <section className="fixed inset-0 z-0 min-h-[100dvh] w-full overflow-x-clip bg-slate-100">
+    <section className="fixed inset-0 z-0 min-h-[100dvh] w-full overflow-x-clip bg-sand">
       <div className="absolute inset-0">
         <MapView
           tickets={nearbyTickets}
@@ -492,31 +495,31 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
           transition={{ type: "spring", stiffness: 280, damping: 28 }}
           className="safe-bottom absolute inset-x-0 bottom-0 z-[1000] mx-auto w-[min(640px,calc(100vw-1rem))] px-1 pb-2 sm:bottom-3 sm:px-0"
         >
-          <div className="max-h-[calc(100dvh-92px)] overflow-y-auto rounded-[28px] border border-white/50 bg-white/85 shadow-2xl backdrop-blur-md">
+          <div className="glass-surface max-h-[calc(100dvh-92px)] overflow-y-auto rounded-[28px]">
             <form onSubmit={submit} className="flex flex-col gap-4 p-4 sm:gap-5 sm:p-6">
               {trackingCode ? <div className="space-y-4 text-center">
                 <motion.div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-emerald-100 text-leaf" initial={{ scale: 0.7 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 18 }}>
                   <svg viewBox="0 0 52 52" className="h-9 w-9" aria-hidden="true"><motion.path d="M10 27l10 10L42 15" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.55, ease: "easeOut" }} /></svg>
                 </motion.div>
                 <div><p className="text-[11px] font-bold uppercase tracking-[.18em] text-leaf">Report received</p><h2 className="mt-1 text-2xl font-bold tracking-tight text-ink">Your report is on its way.</h2><p className="mt-1 text-sm text-slate-600">Keep this tracking ID to follow progress.</p></div>
-                <p className="rounded-2xl bg-mint px-4 py-3 font-mono text-xl font-bold tracking-wide text-leaf">{trackingCode}</p>
+                <p className="rounded-2xl bg-mint px-4 py-3 font-mono text-xl font-bold tracking-wide tabular-nums text-leaf">{trackingCode}</p>
                 <div className="flex flex-wrap justify-center gap-2 text-left">
                   <span className="rounded-full border border-leaf/20 bg-mint px-3 py-1.5 text-xs font-bold text-leaf">Routed to: {submittedTicket?.department ?? department}</span>
                   {(submittedTicket?.jurisdiction_label || (locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" ? locality : "")) && <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">{submittedTicket?.jurisdiction_label || locality}</span>}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => void copyTrackingLink()} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl bg-leaf px-3 text-sm font-bold text-white"><Copy size={16} />Copy Tracking Link</button>
-                  <button type="button" onClick={() => onTrackStatus(trackingCode)} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-leaf px-3 text-sm font-bold text-leaf"><Navigation size={16} />Track Status</button>
-                  <button type="button" onClick={() => void copyTrackingCode()} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink"><Copy size={16} />Copy code</button>
-                  <button type="button" onClick={() => void exportCard()} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink"><Share2 size={16} />Share card</button>
-                  <button type="button" onClick={shareOnWhatsApp} className="tap-target rounded-xl border border-emerald-700 px-3 text-sm font-bold text-emerald-900">WhatsApp Share</button>
-                  <button type="button" onClick={() => void shareReport()} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink"><Share2 size={16} />Share link</button>
+                  <motion.button type="button" onClick={() => void copyTrackingLink()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl bg-leaf px-3 text-sm font-bold text-white shadow-sm"><Copy size={16} />Copy Tracking Link</motion.button>
+                  <motion.button type="button" onClick={() => onTrackStatus(trackingCode)} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/60 px-3 text-sm font-bold text-leaf"><Navigation size={16} />Track Status</motion.button>
+                  <motion.button type="button" onClick={() => void copyTrackingCode()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink"><Copy size={16} />Copy code</motion.button>
+                  <motion.button type="button" onClick={() => void exportCard()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink"><Share2 size={16} />Share card</motion.button>
+                  <motion.button type="button" onClick={shareOnWhatsApp} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 text-sm font-bold text-emerald-800">WhatsApp Share</motion.button>
+                  <motion.button type="button" onClick={() => void shareReport()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink"><Share2 size={16} />Share link</motion.button>
                 </div>
                 {submittedTicket && <>
                   {submittedTicket.email_dispatched && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">Department office email dispatch queued</p>}
                   <ComplaintDispatch ticket={submittedTicket} />
                 </>}
-                <button type="button" onClick={startNewReport} className="tap-target inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-ink"><RotateCcw size={16} />Submit Another</button>
+                <motion.button type="button" onClick={startNewReport} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-ink"><RotateCcw size={16} />Submit Another</motion.button>
               </div> : step === 1 ? <>
                 <div className="text-center">
                   <p className="text-[10px] font-bold uppercase tracking-[.2em] text-leaf">A clearer city starts here</p>
@@ -526,8 +529,8 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                 <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { void pickPhoto(event.target.files?.[0], "camera"); event.currentTarget.value = ""; }} className="hidden" />
                 <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void pickPhoto(event.target.files?.[0], "gallery"); event.currentTarget.value = ""; }} className="hidden" />
                 <motion.button type="button" onClick={() => { onLocate(); cameraInput.current?.click(); }} whileHover={{ scale: 1.025 }} whileTap={{ scale: 0.97 }} transition={{ type: "spring", stiffness: 420, damping: 24 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-leaf px-5 text-base font-bold text-white shadow-lg shadow-leaf/20"><Camera size={21} />Take Photo</motion.button>
-                <button type="button" onClick={() => galleryInput.current?.click()} className="tap-target inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-leaf/20 bg-white/70 px-4 text-sm font-bold text-leaf"><Images size={18} />Upload from Gallery</button>
-                {photoProcessing && <div className="relative overflow-hidden rounded-2xl bg-emerald-50 p-3 text-center text-sm font-semibold text-leaf"><span className="absolute inset-y-0 left-0 w-1/3 animate-[shimmer_1.2s_infinite] bg-white/60 blur-sm" />Optimizing photo and locating you…</div>}
+                <motion.button type="button" onClick={() => galleryInput.current?.click()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-indigo-200 bg-white/80 px-4 text-sm font-bold text-leaf"><Images size={18} />Upload from Gallery</motion.button>
+                {photoProcessing && <div className="skeleton-shimmer rounded-2xl p-3 text-center text-sm font-semibold text-indigo-700">Optimizing photo and locating you…</div>}
               </> : <>
                 <div className="flex items-center justify-between gap-3">
                   <div><p className="text-[10px] font-bold uppercase tracking-[.18em] text-leaf">Smart review</p><h2 className="mt-1 text-xl font-bold tracking-tight text-ink">Check the details.</h2></div>
@@ -535,10 +538,10 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                 </div>
                 {photo && <div className="relative flex items-center gap-3 overflow-hidden rounded-2xl bg-sand/80 p-2.5">
                   <img src={photo} alt="Optimized civic issue" className="h-20 w-24 shrink-0 rounded-xl object-cover" />
-                  {(tagging || photoProcessing || (location && locality === "Resolving locality…") || locating) && <span className="pointer-events-none absolute left-2.5 top-2.5 h-20 w-24 overflow-hidden rounded-xl border-2 border-emerald-300/80"><span className="absolute inset-x-0 top-0 h-1/2 animate-[scan_1.5s_ease-in-out_infinite] bg-gradient-to-b from-transparent via-emerald-200/60 to-transparent" /></span>}
+                  {(tagging || photoProcessing || (location && locality === "Resolving locality…") || locating) && <span className="pointer-events-none absolute left-2.5 top-2.5 h-20 w-24 overflow-hidden rounded-xl border-2 border-indigo-300/80"><span className="absolute inset-x-0 top-0 h-1/2 animate-[scan_1.5s_ease-in-out_infinite] bg-gradient-to-b from-transparent via-indigo-200/60 to-transparent" /></span>}
                   <div className="min-w-0"><p className="inline-flex items-center gap-1.5 text-xs font-bold text-ink"><Sparkles size={14} className="text-leaf" />{tagging ? "Tagging issue…" : `${categoryLabel(category)} · ${severity} severity`}</p><p className="mt-1 text-[11px] text-slate-600">{photoOptimization}</p></div>
                 </div>}
-                {!reviewReady ? <div role="status" className="animate-pulse rounded-2xl bg-sand p-4 text-sm font-medium text-slate-600">{tagging ? "Recognizing the issue…" : locating || !location ? "Finding your location…" : "Resolving the address…"}</div> : <>
+                {!reviewReady ? <div role="status" className="skeleton-shimmer space-y-3 rounded-2xl p-4" aria-label={tagging ? "Recognizing the issue" : locating || !location ? "Finding your location" : "Resolving the address"}><span className="sr-only">{tagging ? "Recognizing the issue…" : locating || !location ? "Finding your location…" : "Resolving the address…"}</span><div className="h-3 w-2/5 rounded-full bg-white/80" /><div className="h-3 w-4/5 rounded-full bg-white/80" /></div> : <>
                   <div className="flex items-start justify-between gap-2 rounded-2xl border border-emerald-900/10 bg-white/70 p-3">
                     <div className="flex min-w-0 items-start gap-2"><MapPin size={17} className="mt-0.5 shrink-0 text-leaf" /><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Issue location</p><p className="mt-0.5 break-words text-sm font-semibold text-ink">{addressLabel}</p>{location && <p className="mt-1 font-mono text-[10px] text-slate-500">{location[0].toFixed(5)}, {location[1].toFixed(5)}</p>}</div></div>
                     <button type="button" aria-pressed={adjustPin} onClick={() => setAdjustPin((active) => !active)} className={`tap-target shrink-0 rounded-xl border px-3 text-xs font-bold ${adjustPin ? "border-leaf bg-leaf text-white" : "border-slate-200 bg-white text-leaf"}`}>{adjustPin ? "Done" : "Adjust pin"}</button>
@@ -557,10 +560,10 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                   </div>
                   <label className="block text-xs font-bold text-slate-700">Add a note<textarea value={summary} onChange={(event) => setSummary(event.target.value)} rows={2} maxLength={500} placeholder="Anything else the team should know?" className="mt-1 w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-leaf" /></label>
                   <div className="flex items-center justify-between gap-3"><p className="text-[11px] text-slate-500">Your note stays editable; voice input is optional.</p><button type="button" onClick={recordVoice} aria-pressed={voiceActive} className={`tap-target inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 text-xs font-bold ${voiceActive ? "border-rose-700 bg-rose-50 text-rose-800" : "border-slate-200 bg-white text-ink"}`}><Mic size={15} />{voiceActive ? "Listening…" : "Voice note"}</button></div>
-                  {matches.length > 0 && !allowDuplicate && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold text-ink">Similar report within 50m</p><p className="mt-1 text-xs font-semibold text-slate-700">{matches[0].tracking_code} · {Math.round(matches[0].distance_m ?? 0)}m away</p></div><span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-ink">▲ {matches[0].upvote_count}</span></div><p className="mt-2 text-sm text-slate-700">{matches[0].summary}</p><button type="button" onClick={() => void upvote(matches[0].id)} disabled={busy} className="tap-target mt-2 w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white">{busy ? "Adding support…" : "Upvote Existing"}</button><button type="button" onClick={() => setAllowDuplicate(true)} className="tap-target mt-1 w-full text-xs font-semibold text-slate-700 underline underline-offset-2">This is a different issue — continue</button></div>}
+                  {matches.length > 0 && !allowDuplicate && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold text-ink">Similar report within 50m</p><p className="mt-1 text-xs font-semibold tabular-nums text-slate-700">{matches[0].tracking_code} · {Math.round(matches[0].distance_m ?? 0)}m away</p></div><span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold tabular-nums text-ink">▲ {matches[0].upvote_count}</span></div><p className="mt-2 text-sm text-slate-700">{matches[0].summary}</p><motion.button type="button" onClick={() => void upvote(matches[0].id)} disabled={busy} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target mt-2 w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white shadow-sm">{busy ? "Adding support…" : "Upvote Existing"}</motion.button><button type="button" onClick={() => setAllowDuplicate(true)} className="tap-target mt-1 w-full text-xs font-semibold text-slate-700 underline underline-offset-2">This is a different issue — continue</button></div>}
                   {checked && matches.length === 0 && <p className="rounded-xl bg-mint p-3 text-xs font-semibold text-leaf">No similar reports within 50m. Ready to send.</p>}
                   {checked && matches.length === 0 && nearbyDepartmentMatches.length > 0 && <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">A nearby {department} report is {Math.round(nearbyDepartmentMatches[0].distance_m ?? 0)}m away.</p>}
-                  <button type="submit" disabled={busy} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-leaf px-4 text-base font-bold text-white shadow-lg shadow-leaf/20 transition hover:bg-[#20563e]">{busy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />{checked ? "Sending report…" : "Checking nearby reports…"}</> : <><Sparkles size={18} />Submit Report</>}</button>
+                  <motion.button type="submit" disabled={busy} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-leaf px-4 text-base font-bold text-white shadow-lg shadow-indigo-600/20 transition hover:bg-indigo-700">{busy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />{checked ? "Sending report…" : "Checking nearby reports…"}</> : <><Sparkles size={18} />Submit Report</>}</motion.button>
                 </>}
               </>}
             </form>
@@ -568,7 +571,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
         </motion.div>
       </AnimatePresence>
 
-      {message && <motion.div role="status" aria-live="polite" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-[1200] mx-auto max-w-lg rounded-xl border border-white/50 bg-white/90 px-4 py-3 text-sm font-semibold text-ink shadow-xl backdrop-blur-md">{message}</motion.div>}
+      <Toast message={message} />
     </section>
   );
 }

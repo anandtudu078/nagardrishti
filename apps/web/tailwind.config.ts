@@ -5,14 +5,15 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: "#12231e",
-        leaf: "#28664c",
-        mint: "#e9f4ed",
-        sand: "#f6f5ef",
-        amber: "#f1ac45",
+        ink: "#0F172A",
+        leaf: "#4F46E5",
+        mint: "#EEF2FF",
+        sand: "#F8FAFC",
+        amber: "#F59E0B",
       },
       boxShadow: {
-        soft: "0 12px 35px rgba(27, 55, 42, .08)",
+        soft: "0 8px 30px rgb(15 23 42 / 8%)",
+        glass: "0 8px 30px rgb(15 23 42 / 8%)",
       },
     },
   },

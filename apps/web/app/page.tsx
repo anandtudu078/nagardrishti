@@ -139,23 +139,32 @@ export default function Home() {
   const visibleLocality = locality || (location ? "Resolving locality…" : "Location not set");
 
   return (
-    <main className="relative min-h-[100dvh] w-full min-w-0 overflow-x-clip bg-slate-100">
-      <header className="fixed inset-x-2 top-2 z-[1150] mx-auto max-w-7xl rounded-2xl border border-white/50 bg-white/85 p-1.5 shadow-xl backdrop-blur-md sm:inset-x-4 sm:top-4 sm:p-2">
+    <main className="relative min-h-[100dvh] w-full min-w-0 overflow-x-clip bg-sand">
+      <header className="glass-surface fixed inset-x-2 top-2 z-[1150] mx-auto max-w-7xl rounded-2xl p-1.5 sm:inset-x-4 sm:top-4 sm:p-2">
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
           <a href="#home" aria-label="NagarDrishti home" className="flex min-w-0 shrink-0 items-center gap-1.5 pl-1 sm:gap-2" onClick={() => setView("citizen")}>
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-leaf text-base font-bold text-white sm:h-10 sm:w-10 sm:text-lg">न</span>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-leaf text-base font-bold text-white shadow-sm sm:h-10 sm:w-10 sm:text-lg">न</span>
             <strong className="max-w-[84px] truncate text-[11px] tracking-tight text-ink min-[400px]:max-w-none sm:text-sm">NagarDrishti</strong>
           </a>
-          <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50/80 px-2 py-2 text-[10px] font-semibold text-leaf sm:gap-2 sm:px-3 sm:text-xs" title={geocodeHint ? `Geocoding diagnostic: ${geocodeHint}` : `Build ${buildTag}`}>
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-50/90 px-2 py-2 text-[10px] font-semibold text-indigo-700 sm:gap-2 sm:px-3 sm:text-xs" title={geocodeHint ? `Geocoding diagnostic: ${geocodeHint}` : `Build ${buildTag}`}>
             <span className={`h-2 w-2 shrink-0 rounded-full ${locating ? "animate-pulse bg-amber-500" : location ? "bg-emerald-600" : "bg-slate-400"}`} />
             <MapPin size={14} className="hidden shrink-0 min-[400px]:block" />
-            <span className="min-w-0 truncate" aria-live="polite">{visibleLocality}</span>
+            <span className="min-w-0 truncate" aria-live="polite">{locality === "Resolving locality…" ? <span className="skeleton-shimmer inline-flex h-3 w-24 rounded-full align-middle"><span className="sr-only">Resolving locality…</span></span> : visibleLocality}</span>
             <span className="hidden shrink-0 font-mono text-[9px] text-slate-500 lg:inline">BUILD {buildTag}</span>
           </div>
-          <div role="group" aria-label="Navigation" className="flex shrink-0 items-center gap-0.5 rounded-xl bg-white/70 p-0.5 sm:gap-1">
-            <motion.button type="button" aria-pressed={view === "citizen"} onClick={() => { setView("citizen"); setTrackPanelOpen(false); }} whileTap={{ scale: 0.94 }} className={`tap-target rounded-lg px-2 text-[10px] font-bold sm:px-3 sm:text-xs ${view === "citizen" ? "bg-leaf text-white shadow-sm" : "text-slate-600 hover:bg-emerald-50"}`}>Report</motion.button>
-            <motion.button type="button" aria-controls="track-panel" aria-expanded={trackPanelOpen} onClick={() => setTrackPanelOpen((open) => !open)} whileTap={{ scale: 0.94 }} className={`tap-target rounded-lg px-2 text-[10px] font-bold sm:px-3 sm:text-xs ${trackPanelOpen ? "bg-leaf text-white shadow-sm" : "text-leaf hover:bg-emerald-50"}`}>Track</motion.button>
-            <motion.button type="button" aria-pressed={view === "admin"} onClick={() => { setView((current) => current === "admin" ? "citizen" : "admin"); setTrackPanelOpen(false); }} whileTap={{ scale: 0.94 }} className={`tap-target rounded-lg px-2 text-[10px] font-bold sm:px-3 sm:text-xs ${view === "admin" ? "bg-leaf text-white shadow-sm" : "text-slate-600 hover:bg-emerald-50"}`}><span className="inline-flex items-center gap-1"><ShieldCheck size={13} />Admin</span></motion.button>
+          <div role="group" aria-label="Navigation" className="flex shrink-0 items-center gap-0.5 rounded-xl bg-slate-100/80 p-0.5 sm:gap-1">
+            <motion.button type="button" aria-pressed={view === "citizen" && !trackPanelOpen} onClick={() => { setView("citizen"); setTrackPanelOpen(false); }} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className={`relative tap-target rounded-lg px-2 text-[10px] font-bold transition-colors sm:px-3 sm:text-xs ${view === "citizen" && !trackPanelOpen ? "text-white" : "text-slate-600 hover:text-indigo-700"}`}>
+              {view === "citizen" && !trackPanelOpen && <motion.span layoutId="navigation-indicator" transition={{ type: "spring", stiffness: 420, damping: 34 }} className="absolute inset-0 rounded-lg bg-leaf shadow-sm" />}
+              <span className="relative z-10">Report</span>
+            </motion.button>
+            <motion.button type="button" aria-controls="track-panel" aria-expanded={trackPanelOpen} onClick={() => setTrackPanelOpen((open) => !open)} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className={`relative tap-target rounded-lg px-2 text-[10px] font-bold transition-colors sm:px-3 sm:text-xs ${trackPanelOpen ? "text-white" : "text-slate-600 hover:text-indigo-700"}`}>
+              {trackPanelOpen && <motion.span layoutId="navigation-indicator" transition={{ type: "spring", stiffness: 420, damping: 34 }} className="absolute inset-0 rounded-lg bg-leaf shadow-sm" />}
+              <span className="relative z-10">Track</span>
+            </motion.button>
+            <motion.button type="button" aria-pressed={view === "admin"} onClick={() => { setView((current) => current === "admin" ? "citizen" : "admin"); setTrackPanelOpen(false); }} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className={`relative tap-target rounded-lg px-2 text-[10px] font-bold transition-colors sm:px-3 sm:text-xs ${view === "admin" ? "text-white" : "text-slate-600 hover:text-indigo-700"}`}>
+              {view === "admin" && <motion.span layoutId="navigation-indicator" transition={{ type: "spring", stiffness: 420, damping: 34 }} className="absolute inset-0 rounded-lg bg-leaf shadow-sm" />}
+              <span className="relative z-10 inline-flex items-center gap-1"><ShieldCheck size={13} />Admin</span>
+            </motion.button>
           </div>
         </div>
       </header>
@@ -169,8 +178,8 @@ export default function Home() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {view === "admin" && <motion.div className="fixed inset-0 z-[1250] bg-ink/35 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={() => setView("citizen")}>
-          <motion.section role="dialog" aria-modal="true" aria-label="Admin dashboard" initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ type: "spring", stiffness: 280, damping: 32 }} onMouseDown={(event) => event.stopPropagation()} className="absolute inset-y-0 right-0 w-full max-w-5xl overflow-y-auto bg-[#f7f6f0] px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(5.5rem,env(safe-area-inset-top))] sm:px-6">
+        {view === "admin" && <motion.div className="fixed inset-0 z-[1250] bg-slate-950/35 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={() => setView("citizen")}>
+          <motion.section role="dialog" aria-modal="true" aria-label="Admin dashboard" initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ type: "spring", stiffness: 280, damping: 32 }} onMouseDown={(event) => event.stopPropagation()} className="absolute inset-y-0 right-0 w-full max-w-5xl overflow-y-auto bg-sand px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(5.5rem,env(safe-area-inset-top))] sm:px-6">
             <button type="button" onClick={() => setView("citizen")} className="tap-target sticky top-2 z-20 mb-3 rounded-xl border border-slate-200 bg-white/90 px-4 text-sm font-bold text-ink shadow backdrop-blur">Close Admin</button>
             <AdminDashboard location={location} userLocation={userLocation} userAccuracy={userAccuracy} {...locationControls} onLocationChange={selectLocation} />
           </motion.section>

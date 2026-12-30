@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { api, categoryLabel, statusLabel, type TrackedTicket } from "@/lib/api";
 import ComplaintDispatch from "@/components/ComplaintDispatch";
+import Toast from "@/components/Toast";
 
 type TrackComplaintProps = {
   open: boolean;
@@ -48,6 +49,12 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
   }, [open, initialCode, requestVersion, lookup]);
 
   useEffect(() => {
+    if (!message) return;
+    const timeout = window.setTimeout(() => setMessage(""), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [message]);
+
+  useEffect(() => {
     if (!open) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -70,7 +77,7 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="fixed inset-0 z-[1300] flex justify-end bg-ink/35 backdrop-blur-[2px]" onMouseDown={onClose}>
       <motion.div initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ type: "spring", stiffness: 280, damping: 32 }} className="h-[100dvh] w-full sm:max-w-md">
-      <section id="track-panel" role="dialog" aria-modal="true" aria-labelledby="track-title" onMouseDown={(event) => event.stopPropagation()} className="track-drawer h-[100dvh] w-full overflow-y-auto bg-white p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-[max(.75rem,env(safe-area-inset-top))] shadow-2xl sm:max-w-md sm:p-6 sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[max(1.5rem,env(safe-area-inset-top))]">
+      <section id="track-panel" role="dialog" aria-modal="true" aria-labelledby="track-title" onMouseDown={(event) => event.stopPropagation()} className="track-drawer glass-surface h-[100dvh] w-full overflow-y-auto rounded-l-3xl p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-[max(.75rem,env(safe-area-inset-top))] shadow-2xl sm:max-w-md sm:p-6 sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[max(1.5rem,env(safe-area-inset-top))]">
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Citizen services</p>
@@ -82,18 +89,17 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
 
         <form onSubmit={(event) => { event.preventDefault(); void lookup(trackingCode); }} className="mt-6 space-y-3">
           <label htmlFor="complaint-tracking-code" className="block text-sm font-semibold">Tracking code</label>
-          <input id="complaint-tracking-code" value={trackingCode} onChange={(event) => setTrackingCode(event.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="ND-XXXXXXXX" className="min-h-12 w-full rounded-xl border border-slate-300 px-3 font-mono uppercase outline-none focus:border-leaf focus:ring-2 focus:ring-leaf/20" />
-          <button type="submit" disabled={loading} className="tap-target w-full rounded-xl bg-leaf px-4 text-sm font-bold text-white">{loading ? "Looking up…" : "Check status"}</button>
+          <input id="complaint-tracking-code" value={trackingCode} onChange={(event) => setTrackingCode(event.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="ND-XXXXXXXX" className="min-h-12 w-full rounded-xl border border-slate-300 px-3 font-mono uppercase tabular-nums outline-none" />
+          <motion.button type="submit" disabled={loading} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full rounded-xl bg-leaf px-4 text-sm font-bold text-white shadow-sm">{loading ? "Looking up…" : "Check status"}</motion.button>
         </form>
 
-        {loading && <div aria-label="Loading complaint status" className="mt-5 animate-pulse space-y-3 rounded-2xl bg-sand p-4"><div className="h-4 w-2/3 rounded bg-slate-200" /><div className="h-3 w-full rounded bg-slate-200" /><div className="h-32 rounded-xl bg-slate-200" /></div>}
-        {message && !loading && <p role="status" className="mt-5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{message}</p>}
+        {loading && <div aria-label="Loading complaint status" className="skeleton-shimmer mt-5 space-y-3 rounded-2xl p-4"><div className="h-4 w-2/3 rounded bg-white/80" /><div className="h-3 w-full rounded bg-white/80" /><div className="h-32 rounded-xl bg-white/80" /></div>}
 
         {ticket && !loading && <article className="mt-6 space-y-4">
-          <div className="rounded-2xl border border-emerald-200 bg-mint p-4">
+          <div className="rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4">
             <div className="flex items-start justify-between gap-3">
-              <div><p className="text-xs font-bold uppercase tracking-wide text-leaf">{ticket.tracking_code}</p><h3 className="mt-1 text-lg font-bold">{categoryLabel(ticket.category)}</h3></div>
-              <span className="rounded-full border border-leaf/20 bg-white px-3 py-1.5 text-xs font-bold capitalize text-leaf">{statusLabel(ticket.status)}</span>
+              <div><p className="font-mono text-xs font-bold uppercase tracking-wide tabular-nums text-leaf">{ticket.tracking_code}</p><h3 className="mt-1 text-lg font-bold tracking-tight">{categoryLabel(ticket.category)}</h3></div>
+              <span className={`rounded-full border px-3 py-1.5 text-xs font-bold ${ticket.status === "resolved" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : ticket.status === "escalated" ? "border-rose-200 bg-rose-50 text-rose-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{statusLabel(ticket.status)}</span>
             </div>
             <p className="mt-2 text-sm text-slate-700">{ticket.summary}</p>
             <p className="mt-2 text-xs text-slate-600">{[
@@ -103,7 +109,7 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
               ticket.pin_code ? `PIN: ${ticket.pin_code}` : "",
             ].filter(Boolean).join(" · ")}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <span className="rounded-full border border-leaf/20 bg-white px-3 py-1.5 text-xs font-bold text-leaf">{ticket.department}</span>
+              <span className="rounded-full border border-indigo-100 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700">{ticket.department}</span>
               {ticket.jurisdiction_label && <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">{ticket.jurisdiction_label}</span>}
             </div>
             <p className="mt-3 text-[11px] text-slate-500">Last updated {new Date(ticket.updated_at).toLocaleString()}</p>
@@ -130,10 +136,11 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
           </div>}
 
           <ComplaintDispatch ticket={ticket} />
-          <button type="button" onClick={() => onShowOnMap(ticket)} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">Jump to map pin</button>
-          <button type="button" onClick={() => void lookup(trackingCode)} disabled={loading} className="tap-target w-full rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700">Refresh status</button>
+          <motion.button type="button" onClick={() => onShowOnMap(ticket)} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 text-sm font-bold text-leaf hover:bg-indigo-100">Jump to map pin</motion.button>
+          <motion.button type="button" onClick={() => void lookup(trackingCode)} disabled={loading} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700">Refresh status</motion.button>
         </article>}
       </section>
+      <Toast message={message} />
       </motion.div>
     </motion.div>
   );

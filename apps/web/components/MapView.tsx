@@ -1,6 +1,7 @@
 "use client";
 
 import L from "leaflet";
+import { motion } from "framer-motion";
 import { Circle, CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { Category, Ticket } from "@/lib/api";
 import { useEffect, useState } from "react";
@@ -23,10 +24,10 @@ type MapProps = {
 };
 
 function colorFor(status: Ticket["status"]): string {
-  if (status === "resolved") return "#2e8b57";
-  if (status === "escalated") return "#d94b3d";
-  if (status === "in_progress") return "#3478c8";
-  return "#e9a23b";
+  if (status === "resolved") return "#10B981";
+  if (status === "escalated") return "#EF4444";
+  if (status === "in_progress") return "#D97706";
+  return "#F59E0B";
 }
 
 function ticketIcon(status: Ticket["status"]): L.DivIcon {
@@ -41,7 +42,7 @@ function ticketIcon(status: Ticket["status"]): L.DivIcon {
 function selectedIcon(): L.DivIcon {
   return L.divIcon({
     className: "ticket-marker",
-    html: '<div class="map-pin" style="background:#28664c"><div class="map-pin-inner"></div></div>',
+    html: '<div class="map-pin" style="background:#4F46E5"><div class="map-pin-inner"></div></div>',
     iconSize: [22, 22],
     iconAnchor: [11, 22],
   });
@@ -114,22 +115,26 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
           opacity={0.8}
         />
       </>}
-      <div className={`absolute right-3 z-[1000] flex rounded-full border border-white/80 bg-white/95 p-1 shadow-lg backdrop-blur ${headerOffset ? "top-20 sm:top-24" : "top-3"}`}>
-        <button
+      <div className={`glass-surface absolute right-3 z-[1000] flex rounded-full p-1 ${headerOffset ? "top-20 sm:top-24" : "top-3"}`}>
+        <motion.button
           type="button"
           aria-pressed={mapLayer === "map"}
           onClick={() => setMapLayer("map")}
-          className={`tap-target rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "map" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
-        >Map</button>
-        <button
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.98 }}
+          className={`relative tap-target rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "map" ? "text-white" : "text-slate-600 hover:text-indigo-700"}`}
+        >{mapLayer === "map" && <motion.span layoutId="map-layer-indicator" transition={{ type: "spring", stiffness: 420, damping: 34 }} className="absolute inset-0 rounded-full bg-leaf shadow-sm" />}<span className="relative z-10">Map</span></motion.button>
+        <motion.button
           type="button"
           aria-pressed={mapLayer === "satellite"}
           onClick={() => setMapLayer("satellite")}
-          className={`tap-target rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "satellite" ? "bg-leaf text-white" : "text-slate-700 hover:bg-slate-100"}`}
-        >Satellite</button>
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.98 }}
+          className={`relative tap-target rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "satellite" ? "text-white" : "text-slate-600 hover:text-indigo-700"}`}
+        >{mapLayer === "satellite" && <motion.span layoutId="map-layer-indicator" transition={{ type: "spring", stiffness: 420, damping: 34 }} className="absolute inset-0 rounded-full bg-leaf shadow-sm" />}<span className="relative z-10">Satellite</span></motion.button>
       </div>
-      {userLocation && userAccuracy != null && userAccuracy > 0 && <Circle center={userLocation} radius={userAccuracy} pathOptions={{ color: "#2563eb", weight: 1, fillColor: "#3b82f6", fillOpacity: 0.12 }} />}
-      {userLocation && <CircleMarker center={userLocation} radius={8} pathOptions={{ color: "#ffffff", weight: 3, fillColor: "#2563eb", fillOpacity: 0.72 }}>
+      {userLocation && userAccuracy != null && userAccuracy > 0 && <Circle center={userLocation} radius={userAccuracy} pathOptions={{ color: "#10B981", weight: 1, fillColor: "#10B981", fillOpacity: 0.12 }} />}
+      {userLocation && <CircleMarker center={userLocation} radius={8} pathOptions={{ color: "#ffffff", weight: 3, fillColor: "#10B981", fillOpacity: 0.82 }}>
         <Tooltip direction="top" offset={[0, -7]} permanent>You are here</Tooltip>
       </CircleMarker>}
       {tickets.map((ticket) => (
@@ -144,7 +149,7 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
             <div>{ticket.summary}</div>
             <small>{ticket.category} · {ticket.status.replace("_", " ")}</small>
             <div className="mt-1 flex flex-wrap gap-1">
-              <span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900">{ticket.department}</span>
+              <span className="rounded-full bg-indigo-50 px-2 py-1 text-[10px] font-semibold text-indigo-800">{ticket.department}</span>
               {ticket.jurisdiction_label && <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{ticket.jurisdiction_label}</span>}
             </div>
           </Popup>

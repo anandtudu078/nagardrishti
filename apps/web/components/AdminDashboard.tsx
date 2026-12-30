@@ -2,11 +2,13 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { motion } from "framer-motion";
 import { api, ApiError, categoryLabel, DEPARTMENTS, statusLabel, type Department, type Ticket, type TicketStatus } from "@/lib/api";
 import LocationControls from "@/components/LocationControls";
+import Toast from "@/components/Toast";
 import type { Coordinate } from "@/lib/location";
 
-const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-full min-h-[400px] animate-pulse bg-slate-100" /> });
+const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="skeleton-shimmer h-full min-h-[400px]" /> });
 
 type AdminDashboardProps = {
   location: Coordinate | null;
@@ -33,9 +35,9 @@ const quickFilters: Array<{ key: QuickFilter; label: string }> = [
 function StatusBadge({ status }: { status: TicketStatus }) {
   const styles: Record<TicketStatus, string> = {
     pending: "border-amber-700 bg-amber-50 text-amber-950",
-    in_progress: "border-blue-700 bg-blue-50 text-blue-950",
-    escalated: "border-rose-700 bg-rose-50 text-rose-950",
-    resolved: "border-emerald-800 bg-emerald-50 text-emerald-950",
+    in_progress: "border-amber-300 bg-amber-50 text-amber-900",
+    escalated: "border-rose-300 bg-rose-50 text-rose-900",
+    resolved: "border-emerald-300 bg-emerald-50 text-emerald-900",
   };
   const labels: Record<TicketStatus, string> = {
     pending: "◷ Pending",
@@ -208,6 +210,12 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
+  useEffect(() => {
+    if (!authMessage) return;
+    const timeout = window.setTimeout(() => setAuthMessage(""), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [authMessage]);
+
   const wards = useMemo(() => Array.from(new Set(tickets.map((ticket) => ticket.ward))).sort(), [tickets]);
   const visibleTickets = useMemo(() => tickets.filter((ticket) => {
     if (quickFilter === "all") return true;
@@ -274,11 +282,11 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
   }
 
   if (!authReady) {
-    return <section aria-label="Verifying admin session" className="mx-auto w-full max-w-lg animate-pulse rounded-3xl border border-white bg-white p-6 text-sm font-semibold text-slate-600 shadow-soft">Verifying admin session…</section>;
+    return <section aria-label="Verifying admin session" className="skeleton-shimmer mx-auto w-full max-w-lg rounded-3xl p-6 text-sm font-semibold text-slate-600 shadow-soft">Verifying admin session…</section>;
   }
 
   if (!adminPasscode) {
-    return <section className="safe-bottom mx-auto w-full max-w-lg rounded-3xl border border-white bg-white p-5 shadow-soft sm:p-7">
+    return <section className="glass-surface safe-bottom mx-auto w-full max-w-lg rounded-3xl p-5 sm:p-7">
       <div className="mb-5"><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Admin access</p><h2 className="mt-1 text-2xl font-bold">Unlock the dashboard</h2><p className="mt-2 text-sm text-slate-600">Enter the administrator passcode configured by your service operator.</p></div>
       <form onSubmit={unlockAdmin} className="space-y-3">
         <label className="block text-sm font-semibold">Admin passcode
@@ -286,32 +294,32 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
         </label>
         <button type="submit" disabled={authBusy} className="tap-target w-full rounded-xl bg-leaf px-4 text-sm font-bold text-white disabled:opacity-60">{authBusy ? "Verifying…" : "Unlock Admin"}</button>
       </form>
-      {authMessage && <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-950">{authMessage}</p>}
+      <Toast message={authMessage} />
     </section>;
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-white bg-white p-3 shadow-soft sm:px-4">
+      <div className="glass-surface flex items-center justify-between gap-3 rounded-2xl p-3 sm:px-4">
         <div><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Secure admin session</p><p className="text-xs text-slate-600">Passcode stored for this tab session</p></div>
         <button type="button" onClick={lockAdmin} className="tap-target shrink-0 rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">🔒 Lock / Logout</button>
       </div>
-      <section aria-label="Active map location" className="rounded-2xl border border-white bg-white p-3 shadow-soft sm:p-4">
+      <section aria-label="Active map location" className="glass-surface rounded-2xl p-3 sm:p-4">
         <div className="mb-2"><h2 className="text-sm font-bold">Nearby area</h2><p className="text-xs text-slate-600">{locality || (location ? "Resolving locality…" : "Set a location to load reports nearby.")}</p></div>
         <LocationControls accuracy={userAccuracy} locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => { setMapCenter(point); onSelect(point); }} />
       </section>
 
-      <section aria-label="Ticket summary" className="grid grid-cols-2 gap-2 bg-sand/95 sm:gap-3 lg:sticky lg:top-0 lg:z-30 lg:grid-cols-4 lg:py-2 lg:backdrop-blur">
+      <section aria-label="Ticket summary" className="grid grid-cols-2 gap-2 bg-sand/90 sm:gap-3 lg:sticky lg:top-0 lg:z-30 lg:grid-cols-4 lg:py-2 lg:backdrop-blur-xl">
         {[
           { label: "Reports in view", value: counts.total, color: "text-ink", icon: "◉" },
           { label: "Open reports", value: counts.open, color: "text-amber-700", icon: "◷" },
           { label: "Escalation watch", value: counts.escalated, color: "text-rose-700", icon: "↑" },
-          { label: "Resolved", value: counts.resolved, color: "text-leaf", icon: "✓" },
-        ].map((item) => <article key={item.label} className="rounded-2xl border border-white bg-white p-3 shadow-soft sm:p-5"><div className="flex items-center justify-between gap-1 text-xs text-slate-600 sm:text-sm"><span>{item.label}</span><span aria-hidden="true">{item.icon}</span></div><p className={`mt-1 text-2xl font-bold sm:mt-2 sm:text-3xl ${item.color}`}>{item.value}</p></article>)}
+          { label: "Resolved", value: counts.resolved, color: "text-emerald-600", icon: "✓" },
+        ].map((item) => <article key={item.label} className="glass-surface rounded-2xl p-3 sm:p-5"><div className="flex items-center justify-between gap-1 text-xs text-slate-600 sm:text-sm"><span>{item.label}</span><span aria-hidden="true">{item.icon}</span></div><p className={`mt-1 text-2xl font-bold tabular-nums sm:mt-2 sm:text-3xl ${item.color}`}>{item.value}</p></article>)}
       </section>
 
       <section className="grid min-w-0 gap-5 xl:grid-cols-[minmax(320px,.75fr)_minmax(0,1.45fr)]">
-        <div className="overflow-hidden rounded-3xl border border-white bg-white shadow-soft xl:col-start-2 xl:row-start-1">
+        <div className="glass-surface overflow-hidden rounded-3xl xl:col-start-2 xl:row-start-1">
           <div className="border-b border-slate-100 p-3 sm:p-5">
             <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Nearby issue map</h2><p className="text-xs text-slate-600">{locality || "Choose a location"} · color shows ticket status.</p></div>
               <select aria-label="Filter by ward" value={ward} onChange={(event) => setWard(event.target.value)} className="tap-target max-w-36 rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold sm:max-w-none"><option value="all">All wards</option>{wards.map((item) => <option key={item}>{item}</option>)}</select>
@@ -340,30 +348,30 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
             </div>
             <div role="group" aria-label="Filter tickets" className="mt-3 -mx-1 overflow-x-auto overscroll-x-contain px-1 pb-1">
               <div className="flex w-max min-w-full gap-2">
-                {quickFilters.map((filter) => <button key={filter.key} type="button" aria-pressed={quickFilter === filter.key} onClick={() => setQuickFilter(filter.key)} className={`tap-target shrink-0 rounded-full border px-4 text-sm font-bold ${quickFilter === filter.key ? "border-leaf bg-leaf text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-sand"}`}>{filter.label}</button>)}
+                {quickFilters.map((filter) => <motion.button key={filter.key} type="button" aria-pressed={quickFilter === filter.key} onClick={() => setQuickFilter(filter.key)} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className={`tap-target shrink-0 rounded-full border px-4 text-sm font-bold ${quickFilter === filter.key ? "border-indigo-600 bg-leaf text-white shadow-sm" : "border-slate-200 bg-white text-slate-700 hover:bg-indigo-50"}`}>{filter.label}</motion.button>)}
               </div>
             </div>
           </div>
           <div className="relative h-[48dvh] min-h-[320px] sm:h-[460px] xl:h-[min(68dvh,720px)]">
             <MapView tickets={visibleTickets} location={location} userLocation={userLocation} userAccuracy={userAccuracy} onMapMove={setMapCenter} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} />
-            {loading && <div aria-label="Refreshing reports" className="pointer-events-none absolute inset-0 z-10 animate-pulse bg-white/30" />}
+            {loading && <div aria-label="Refreshing reports" className="skeleton-shimmer pointer-events-none absolute inset-0 z-10 opacity-60" />}
             {!loading && !ticketsError && !tickets.length && <p className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[min(90%,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">{location ? "No issues reported in this area yet. Be the first to report." : "Choose a location to see nearby issues."}</p>}
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 px-3 py-3 text-xs text-slate-700 sm:px-4"><span>🟡 Pending</span><span>🔵 In Progress</span><span>🔴 Escalated</span><span>🟢 Resolved &amp; Verified</span><span className="ml-auto">{visibleTickets.length} visible</span></div>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 px-3 py-3 text-xs text-slate-700 sm:px-4"><span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-amber-500" />Pending</span><span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-amber-700" />In Progress</span><span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-rose-500" />Escalated</span><span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-emerald-500" />Resolved &amp; Verified</span><span className="ml-auto tabular-nums">{visibleTickets.length} visible</span></div>
         </div>
 
         <aside className="space-y-5 xl:col-start-1 xl:row-start-1">
-          <div className="rounded-3xl border border-white bg-white p-5 shadow-soft">
+          <div className="glass-surface rounded-3xl p-5">
             <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-rose-800">7-day action</p><h2 className="mt-1 text-lg font-bold">Escalation watch</h2></div><span className="rounded-full border border-rose-700 bg-rose-50 px-3 py-1 text-xs font-bold text-rose-900">{overdue.length} overdue</span></div>
             <p className="mt-2 text-sm text-slate-600">Pending reports older than seven days are ready for a follow-up packet.</p>
-            <button onClick={() => void runEscalations()} className="tap-target mt-4 w-full rounded-xl bg-ink px-4 text-sm font-bold text-white hover:bg-leaf">Generate escalation packet</button>
+              <motion.button onClick={() => void runEscalations()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target mt-4 w-full rounded-xl bg-ink px-4 text-sm font-bold text-white hover:bg-indigo-700">Generate escalation packet</motion.button>
             {escalationPacket && <div className="mt-3 rounded-xl bg-sand p-3 text-xs"><p className="font-bold">Packet created · {escalationPacket.count} reports</p><p className="mt-1 text-slate-500">{new Date(escalationPacket.generated_at).toLocaleString()}</p>{escalationPacket.tickets.slice(0, 3).map((ticket) => <p key={ticket.id} className="mt-1">{ticket.tracking_code} · {ticket.summary}</p>)}</div>}
             <div className="mt-4 max-h-48 space-y-2 overflow-auto">
               {overdue.length ? overdue.map((ticket) => <button key={ticket.id} onClick={() => { setSelectedId(ticket.id); setDetailOpen(true); }} className="w-full rounded-xl border border-rose-200 bg-rose-50/60 p-3 text-left hover:bg-rose-50"><span className="flex justify-between gap-2 text-xs font-bold"><span>{ticket.tracking_code}</span><span className="text-rose-900">{daysOpen(ticket.created_at)} days</span></span><span className="mt-1 block text-sm">{ticket.summary}</span></button>) : <p className="rounded-xl bg-mint p-3 text-sm font-semibold text-emerald-950">No open report is beyond seven days.</p>}
             </div>
           </div>
 
-          <div className="rounded-3xl border border-white bg-white p-5 shadow-soft">
+          <div className="glass-surface rounded-3xl p-5">
             <div className="flex items-center justify-between gap-2"><div><h2 className="text-lg font-bold">Ticket inspection</h2><p className="text-xs text-slate-600">Select a report to review details.</p></div><button onClick={() => void refresh()} className="tap-target rounded-lg border border-slate-300 px-3 text-xs font-semibold">Refresh</button></div>
             <div className="mt-4 grid max-h-[28rem] grid-cols-1 gap-2 overflow-auto sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
               {visibleTickets.map((ticket) => <article key={ticket.id} className={`min-w-0 rounded-xl border p-3 ${selectedId === ticket.id ? "border-leaf bg-mint/60" : "border-slate-200 bg-white"}`}>
@@ -384,16 +392,16 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
                 </div>
               </article>)}
               {!visibleTickets.length && !loading && <p className="rounded-xl bg-sand p-3 text-sm text-slate-700">{ticketsError ? "Could not load nearby reports. Check the connection and refresh." : tickets.length ? "No tickets match this filter." : location ? "No issues reported in this area yet. Be the first to report." : "Choose a location to see nearby issues."}</p>}
-              {loading && <div aria-label="Loading tickets" className="animate-pulse space-y-2 p-2"><div className="h-16 rounded-xl bg-slate-100" /><div className="h-16 rounded-xl bg-slate-100" /></div>}
+              {loading && <div aria-label="Loading tickets" className="space-y-2 p-2"><div className="skeleton-shimmer h-16 rounded-xl" /><div className="skeleton-shimmer h-16 rounded-xl" /></div>}
             </div>
           </div>
         </aside>
       </section>
 
-      {notice && <p role="status" aria-live="polite" className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-[1200] mx-auto max-w-lg rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-ink shadow-xl">{notice}</p>}
+      <Toast message={notice} />
 
-      {detailOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="ticket-detail-title" className="fixed inset-0 z-[800] flex items-end justify-center bg-ink/60 p-3 sm:items-center sm:p-6">
-        <div className="safe-bottom max-h-[88dvh] w-full overflow-y-auto rounded-2xl bg-white p-3 shadow-2xl sm:max-h-[85dvh] sm:max-w-xl sm:rounded-3xl sm:p-6">
+      {detailOpen && selected && <motion.div role="dialog" aria-modal="true" aria-labelledby="ticket-detail-title" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="fixed inset-0 z-[800] flex items-end justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:items-center sm:p-6">
+        <motion.div initial={{ y: 18, opacity: 0, scale: 0.98 }} animate={{ y: 0, opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 360, damping: 30 }} className="glass-surface safe-bottom max-h-[88dvh] w-full overflow-y-auto rounded-2xl p-3 sm:max-h-[85dvh] sm:max-w-xl sm:rounded-3xl sm:p-6">
           <div className="flex items-start justify-between gap-3"><div><p className="font-mono text-xs font-bold text-leaf">{selected.tracking_code}</p><h2 id="ticket-detail-title" className="mt-1 text-lg font-bold">{selected.summary}</h2></div><button type="button" onClick={() => setDetailOpen(false)} aria-label="Close ticket details" className="tap-target -mr-2 -mt-2 grid place-items-center rounded-xl text-2xl text-slate-600">×</button></div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-700">{categoryLabel(selected.category)} · {selected.ward} · {daysOpen(selected.created_at)} days old · {selected.upvote_count} upvotes</p><StatusBadge status={selected.status} /></div>
           <div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full bg-mint px-3 py-1.5 text-xs font-bold text-leaf">{selected.department}</span>{selected.jurisdiction_label && <span className="rounded-full bg-sand px-3 py-1.5 text-xs font-semibold text-slate-700">{selected.jurisdiction_label}</span>}</div>
@@ -402,18 +410,18 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
           <label className="mt-4 block text-sm font-semibold">Update status
             <select value={selected.status} onChange={(event) => void changeStatus(event.target.value as TicketStatus)} disabled={savingStatus} className="tap-target mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"><option value="pending">Pending</option><option value="in_progress">In Progress</option><option value="escalated">Escalated</option><option value="resolved">Resolved (proof photo required)</option></select>
           </label>
-        </div>
-      </div>}
+        </motion.div>
+      </motion.div>}
 
-      {resolutionOpen && selected && <div role="dialog" aria-modal="true" aria-labelledby="proof-title" className="fixed inset-0 z-[1000] grid place-items-end bg-ink/60 p-3 sm:place-items-center sm:p-6">
-        <div className="safe-bottom max-h-[90dvh] w-full overflow-y-auto rounded-2xl bg-white p-3 shadow-2xl sm:max-w-lg sm:rounded-3xl sm:p-6">
+      {resolutionOpen && selected && <motion.div role="dialog" aria-modal="true" aria-labelledby="proof-title" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="fixed inset-0 z-[1000] grid place-items-end bg-slate-950/60 p-3 backdrop-blur-sm sm:place-items-center sm:p-6">
+        <motion.div initial={{ y: 18, opacity: 0, scale: 0.98 }} animate={{ y: 0, opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 360, damping: 30 }} className="glass-surface safe-bottom max-h-[90dvh] w-full overflow-y-auto rounded-2xl p-3 sm:max-w-lg sm:rounded-3xl sm:p-6">
           <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Close the loop</p><h2 id="proof-title" className="mt-1 text-xl font-bold">Add resolution proof</h2><p className="mt-1 text-sm text-slate-600">A photo of the completed repair is required to mark this report resolved.</p></div><button type="button" onClick={() => setResolutionOpen(false)} aria-label="Close" className="tap-target -mr-2 -mt-2 rounded-lg text-2xl">×</button></div>
           <p className="mt-4 rounded-xl bg-sand p-3 text-sm"><strong>{selected.tracking_code}</strong> · {selected.summary}</p>
           <input ref={proofInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => void chooseProof(event.target.files?.[0])} className="mt-4 block w-full rounded-xl border border-dashed border-slate-300 p-3 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-mint file:px-3 file:py-2 file:font-semibold file:text-leaf" />
           {proofPhoto && <img src={proofPhoto} alt="Selected resolution proof" className="mt-3 max-h-56 w-full rounded-xl object-cover" />}
           <div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={() => setResolutionOpen(false)} className="tap-target rounded-xl border border-slate-300 text-sm font-semibold">Cancel</button><button type="button" onClick={() => void saveResolution()} disabled={!proofPhoto || savingStatus} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">{savingStatus ? "Saving…" : "Resolve with proof"}</button></div>
-        </div>
-      </div>}
+        </motion.div>
+      </motion.div>}
     </div>
   );
 }
