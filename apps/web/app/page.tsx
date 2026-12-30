@@ -10,9 +10,51 @@ import type { TrackedTicket } from "@/lib/api";
 import { coordinateLocationFallback, GEOCODE_DEBOUNCE_MS, reverseGeocode, type Coordinate, type ReverseGeocodeResult } from "@/lib/location";
 
 type View = "citizen" | "admin";
+type SavedDeviceLocation = {
+  lat: number;
+  lng: number;
+  locality: string;
+  district: string;
+  state: string;
+};
+
+const deviceLocationKey = "nagardrishti-device-location";
+
+function saveDeviceLocation(point: Coordinate, address?: Pick<ReverseGeocodeResult, "locality" | "district" | "state">): void {
+  try {
+    window.localStorage.setItem(deviceLocationKey, JSON.stringify({
+      lat: point[0],
+      lng: point[1],
+      locality: address?.locality ?? "",
+      district: address?.district ?? "",
+      state: address?.state ?? "",
+    } satisfies SavedDeviceLocation));
+  } catch {
+    // Location persistence is optional when browser storage is unavailable.
+  }
+}
+
+function readSavedDeviceLocation(): SavedDeviceLocation | null {
+  try {
+    const raw = window.localStorage.getItem(deviceLocationKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedDeviceLocation>;
+    if (!Number.isFinite(parsed.lat) || !Number.isFinite(parsed.lng) || parsed.lat! < -90 || parsed.lat! > 90 || parsed.lng! < -180 || parsed.lng! > 180) return null;
+    return {
+      lat: parsed.lat!,
+      lng: parsed.lng!,
+      locality: typeof parsed.locality === "string" ? parsed.locality : "",
+      district: typeof parsed.district === "string" ? parsed.district : "",
+      state: typeof parsed.state === "string" ? parsed.state : "",
+    };
+  } catch {
+    return null;
+  }
+}
 
 export default function Home() {
   const [view, setView] = useState<View>("citizen");
+  const [locationInitialized, setLocationInitialized] = useState(false);
   const [location, setLocation] = useState<Coordinate | null>(null);
   const [userLocation, setUserLocation] = useState<Coordinate | null>(null);
   const [userAccuracy, setUserAccuracy] = useState<number | null>(null);
@@ -27,14 +69,14 @@ export default function Home() {
   const locationRequest = useRef(0);
   const trackRequestVersion = useRef(0);
 
-  const locateMe = useCallback((explicit = true) => {
+  const locateMe = useCallback((explicit = true, quiet = false) => {
     if (explicit) manualLocation.current = false;
     const requestId = ++locationRequest.current;
     if (!navigator.geolocation) {
       setLocationError("This browser does not support location services. Search for a place or tap the map to set a pin.");
       return;
     }
-    setLocating(true);
+    if (!quiet) setLocating(true);
     setLocationError("");
     navigator.geolocation.getCurrentPosition(
       (position) => {
@@ -43,6 +85,7 @@ export default function Home() {
         setUserLocation(point);
         setUserAccuracy(position.coords.accuracy);
         if (explicit || !manualLocation.current) {
+          saveDeviceLocation(point);
           setLocation(point);
           setAddress(null);
         }
@@ -52,6 +95,10 @@ export default function Home() {
       },
       (error) => {
         if (requestId !== locationRequest.current) return;
+        if (quiet) {
+          setLocating(false);
+          return;
+        }
         const message = error.code === error.PERMISSION_DENIED
           ? "Location permission was denied. Allow it in your browser settings and retry, or use manual search or a map pin."
           : error.code === error.TIMEOUT
@@ -67,6 +114,7 @@ export default function Home() {
   const selectLocation = useCallback((point: Coordinate) => {
     locationRequest.current += 1;
     manualLocation.current = true;
+    saveDeviceLocation(point);
     setLocation(point);
     setAddress(null);
     setGeocodeHint("");
@@ -86,7 +134,34 @@ export default function Home() {
     setTrackPanelOpen(false);
   }, [selectLocation]);
 
-  useEffect(() => { locateMe(false); }, [locateMe]);
+  useEffect(() => {
+    let active = true;
+    const saved = readSavedDeviceLocation();
+    if (saved) {
+      const savedAddress: ReverseGeocodeResult = {
+        locality: saved.locality,
+        district: saved.district,
+        state: saved.state,
+        pin_code: "",
+        jurisdiction_label: [saved.locality, saved.district, saved.state].filter((part, index, parts) =>
+          part && parts.findIndex((value) => value.toLocaleLowerCase() === part.toLocaleLowerCase()) === index,
+        ).join(", "),
+      };
+      setLocation([saved.lat, saved.lng]);
+      setAddress(savedAddress);
+      setLocality(savedAddress.jurisdiction_label || "Resolving locality…");
+    }
+    setLocationInitialized(true);
+
+    if (navigator.permissions?.query) {
+      void navigator.permissions.query({ name: "geolocation" }).then((permission) => {
+        if (active && permission.state === "granted" && !manualLocation.current) locateMe(false, Boolean(saved));
+      }).catch(() => {
+        // Some browsers expose geolocation but not the Permissions API; wait for an explicit user action there.
+      });
+    }
+    return () => { active = false; };
+  }, [locateMe]);
 
   useEffect(() => {
     const trackingCode = new URLSearchParams(window.location.search).get("track")?.trim();
@@ -100,8 +175,6 @@ export default function Home() {
       setGeocodeHint("");
       return;
     }
-    setLocality("Resolving locality…");
-    setAddress(null);
     setGeocodeHint("");
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
@@ -111,6 +184,7 @@ export default function Home() {
             setAddress(result);
             setLocality(result.jurisdiction_label || "Locality unavailable");
             setGeocodeHint(failureHint || "");
+            if (result.locality || result.district || result.state) saveDeviceLocation(location, result);
           }
         })
         .catch((error: unknown) => {
@@ -170,7 +244,7 @@ export default function Home() {
       </header>
 
       <div id="home">
-        <CitizenIntake location={location} userLocation={userLocation} userAccuracy={userAccuracy} address={address} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
+        <CitizenIntake location={location} locationInitialized={locationInitialized} userLocation={userLocation} userAccuracy={userAccuracy} address={address} {...locationControls} onLocationChange={selectLocation} onTrackStatus={openTracking} />
       </div>
 
       <AnimatePresence>

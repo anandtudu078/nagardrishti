@@ -23,6 +23,7 @@ const quickJumpCities: Array<{ name: string; coordinate: Coordinate }> = [
 
 type CitizenIntakeProps = {
   location: Coordinate | null;
+  locationInitialized: boolean;
   userLocation: Coordinate | null;
   userAccuracy: number | null;
   address: ReverseGeocodeResult | null;
@@ -105,7 +106,7 @@ function voterKey(): string {
   return key;
 }
 
-export default function CitizenIntake({ location, userLocation, userAccuracy, address, locality, locationError, locating, onLocate, onSelect, onLocationChange, onTrackStatus }: CitizenIntakeProps) {
+export default function CitizenIntake({ location, locationInitialized, userLocation, userAccuracy, address, locality, locationError, locating, onLocate, onSelect, onLocationChange, onTrackStatus }: CitizenIntakeProps) {
   const [category, setCategory] = useState<Category>("pothole");
   const [department, setDepartment] = useState<Department>(departmentForCategory("pothole"));
   const [departmentManuallySelected, setDepartmentManuallySelected] = useState(false);
@@ -138,6 +139,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   const [step, setStep] = useState(1);
   const [mapCenter, setMapCenter] = useState<Coordinate | null>(location);
   const [localityEdited, setLocalityEdited] = useState(false);
+  const [showLocationSearch, setShowLocationSearch] = useState(false);
   const activeLocation = useRef(location);
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
@@ -219,6 +221,12 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
     return () => window.clearTimeout(timeout);
   }, [message]);
 
+  useEffect(() => {
+    if (!locationError) return;
+    setShowLocationSearch(true);
+    setMessage(locationError);
+  }, [locationError]);
+
   async function pickPhoto(file?: File, source: "camera" | "gallery" = "gallery") {
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type.toLowerCase())) return setMessage("Choose a JPEG, PNG, or WebP image.");
@@ -233,8 +241,6 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
         try { exifLocation = await exifr.gps(file) as { latitude?: number; longitude?: number } | null; } catch { exifLocation = null; }
         if (Number.isFinite(exifLocation?.latitude) && Number.isFinite(exifLocation?.longitude)) {
           commitLocation([exifLocation!.latitude!, exifLocation!.longitude!], onSelect);
-        } else {
-          onLocate();
         }
       }
       const compressedFile = await compressPhoto(file);
@@ -537,18 +543,26 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                   <h1 className="mt-2 text-3xl font-bold leading-tight tracking-[-.04em] text-ink sm:text-4xl">Spot an issue.<br />Snap &amp; send.</h1>
                   <p className="mx-auto mt-2 max-w-sm text-sm leading-5 text-slate-600">Take a photo and we’ll tag the issue and pinpoint where it happened.</p>
                 </div>
-                {!location && <div className="-mx-1">
-                  <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-[.16em] text-slate-500">Start near</p>
-                  <div aria-label="Choose a starting location" className="flex gap-2 overflow-x-auto px-1 pb-1">
-                    <button type="button" onClick={onLocate} className="tap-target inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50/90 px-3 text-xs font-bold text-indigo-700"><MapPin size={14} />Use my GPS</button>
-                    {quickJumpCities.map(({ name, coordinate }) => <button key={name} type="button" onClick={() => commitLocation(coordinate, onSelect)} className="tap-target shrink-0 rounded-full border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700">{name}</button>)}
+                {!location && locationInitialized && <div className="space-y-3 rounded-2xl border border-white/80 bg-white/75 p-3 shadow-sm backdrop-blur-xl">
+                  <div className="flex items-center gap-3">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-600"><MapPin size={19} /></span>
+                    <div className="min-w-0 flex-1"><p className="text-sm font-bold text-ink">See issues around you</p><p className="mt-0.5 text-[11px] leading-4 text-slate-600">Choose a nearby location to explore local reports.</p></div>
+                    <motion.button type="button" onClick={onLocate} disabled={locating} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target shrink-0 rounded-xl bg-leaf px-3 text-xs font-bold text-white shadow-sm">{locating ? "Locating…" : "Enable Location"}</motion.button>
+                  </div>
+                  <button type="button" aria-expanded={showLocationSearch} onClick={() => setShowLocationSearch((open) => !open)} className="min-h-8 text-left text-xs font-semibold text-indigo-700 underline decoration-indigo-300 underline-offset-4">Or search city</button>
+                  {showLocationSearch && <LocationControls locality="" accuracy={null} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => commitLocation(point, onSelect)} showLocateButton={false} />}
+                  <div className="border-t border-slate-200/80 pt-2">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[.14em] text-slate-500">Explore a city</p>
+                    <div aria-label="Choose an Indian city" className="flex gap-2 overflow-x-auto pb-1">
+                      {quickJumpCities.map(({ name, coordinate }) => <button key={name} type="button" onClick={() => commitLocation(coordinate, onSelect)} className="tap-target shrink-0 rounded-full border border-slate-200 bg-white/85 px-3 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700">{name}</button>)}
+                    </div>
                   </div>
                 </div>}
                 <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { void pickPhoto(event.target.files?.[0], "camera"); event.currentTarget.value = ""; }} className="hidden" />
                 <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void pickPhoto(event.target.files?.[0], "gallery"); event.currentTarget.value = ""; }} className="hidden" />
-                <motion.button type="button" onClick={() => { onLocate(); cameraInput.current?.click(); }} whileHover={{ scale: 1.025 }} whileTap={{ scale: 0.97 }} transition={{ type: "spring", stiffness: 420, damping: 24 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-leaf px-5 text-base font-bold text-white shadow-lg shadow-leaf/20"><Camera size={21} />Take Photo</motion.button>
+                <motion.button type="button" onClick={() => cameraInput.current?.click()} whileHover={{ scale: 1.025 }} whileTap={{ scale: 0.97 }} transition={{ type: "spring", stiffness: 420, damping: 24 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-leaf px-5 text-base font-bold text-white shadow-lg shadow-leaf/20"><Camera size={21} />Take Photo</motion.button>
                 <motion.button type="button" onClick={() => galleryInput.current?.click()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-indigo-200 bg-white/80 px-4 text-sm font-bold text-leaf"><Images size={18} />Upload from Gallery</motion.button>
-                {photoProcessing && <div className="skeleton-shimmer rounded-2xl p-3 text-center text-sm font-semibold text-indigo-700">Optimizing photo and locating you…</div>}
+                {photoProcessing && <div className="skeleton-shimmer rounded-2xl p-3 text-center text-sm font-semibold text-indigo-700">Optimizing photo and preparing issue details…</div>}
               </> : <>
                 <div className="flex items-center justify-between gap-3">
                   <div><p className="text-[10px] font-bold uppercase tracking-[.18em] text-leaf">Smart review</p><h2 className="mt-1 text-xl font-bold tracking-tight text-ink">Check the details.</h2></div>
@@ -559,7 +573,10 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                   {(tagging || photoProcessing || (location && locality === "Resolving locality…") || locating) && <span className="pointer-events-none absolute left-2.5 top-2.5 h-20 w-24 overflow-hidden rounded-xl border-2 border-indigo-300/80"><span className="absolute inset-x-0 top-0 h-1/2 animate-[scan_1.5s_ease-in-out_infinite] bg-gradient-to-b from-transparent via-indigo-200/60 to-transparent" /></span>}
                   <div className="min-w-0"><p className="inline-flex items-center gap-1.5 text-xs font-bold text-ink"><Sparkles size={14} className="text-leaf" />{tagging ? "Tagging issue…" : `${categoryLabel(category)} · ${severity} severity`}</p><p className="mt-1 text-[11px] text-slate-600">{photoOptimization}</p></div>
                 </div>}
-                {!reviewReady ? <div role="status" className="skeleton-shimmer space-y-3 rounded-2xl p-4" aria-label={tagging ? "Recognizing the issue" : locating || !location ? "Finding your location" : "Resolving the address"}><span className="sr-only">{tagging ? "Recognizing the issue…" : locating || !location ? "Finding your location…" : "Resolving the address…"}</span><div className="h-3 w-2/5 rounded-full bg-white/80" /><div className="h-3 w-4/5 rounded-full bg-white/80" /></div> : <>
+                {!reviewReady ? <>
+                  {!location && <div className="rounded-2xl border border-slate-200 bg-white/75 p-3"><p className="mb-2 text-xs font-semibold text-slate-700">Choose the issue location to finish your report.</p><LocationControls accuracy={userAccuracy} locality={locality || "Location not set"} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => commitLocation(point, onSelect)} /></div>}
+                  {(tagging || photoProcessing || locating || (location && locality === "Resolving locality…")) && <div role="status" className="skeleton-shimmer space-y-3 rounded-2xl p-4" aria-label={tagging ? "Recognizing the issue" : locating || !location ? "Finding your location" : "Resolving the address"}><span className="sr-only">{tagging ? "Recognizing the issue…" : locating || !location ? "Finding your location…" : "Resolving the address…"}</span><div className="h-3 w-2/5 rounded-full bg-white/80" /><div className="h-3 w-4/5 rounded-full bg-white/80" /></div>}
+                </> : <>
                   <div className="flex items-start justify-between gap-2 rounded-2xl border border-emerald-900/10 bg-white/70 p-3">
                     <div className="flex min-w-0 items-start gap-2"><MapPin size={17} className="mt-0.5 shrink-0 text-leaf" /><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Issue location</p><p className="mt-0.5 break-words text-sm font-semibold text-ink">{addressLabel}</p>{location && <p className="mt-1 font-mono text-[10px] text-slate-500">{location[0].toFixed(5)}, {location[1].toFixed(5)}</p>}</div></div>
                     <button type="button" aria-pressed={adjustPin} onClick={() => setAdjustPin((active) => !active)} className={`tap-target shrink-0 rounded-xl border px-3 text-xs font-bold ${adjustPin ? "border-leaf bg-leaf text-white" : "border-slate-200 bg-white text-leaf"}`}>{adjustPin ? "Done" : "Adjust pin"}</button>

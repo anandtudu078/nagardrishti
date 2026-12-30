@@ -11,9 +11,10 @@ type LocationControlsProps = {
   locating: boolean;
   onLocate: () => void;
   onSelect: (location: Coordinate) => void;
+  showLocateButton?: boolean;
 };
 
-export default function LocationControls({ locality, accuracy, locationError, locating, onLocate, onSelect }: LocationControlsProps) {
+export default function LocationControls({ locality, accuracy, locationError, locating, onLocate, onSelect, showLocateButton = true }: LocationControlsProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<NominatimResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -63,15 +64,15 @@ export default function LocationControls({ locality, accuracy, locationError, lo
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-col items-stretch justify-between gap-2 md:flex-row md:items-center">
+      {(showLocateButton || locality || (accuracy != null && accuracy > 5000)) && <div className="flex flex-col items-stretch justify-between gap-2 md:flex-row md:items-center">
         <div className="min-w-0">
-          {locality === "Resolving locality…" ? <div className="skeleton-shimmer h-4 w-44 rounded-full" role="status" aria-label="Resolving locality" /> : <p className="truncate text-xs font-semibold text-slate-700" aria-live="polite">{locality || "Choose a location"}</p>}
+          {locality === "Resolving locality…" ? <div className="skeleton-shimmer h-4 w-44 rounded-full" role="status" aria-label="Resolving locality" /> : locality && <p className="truncate text-xs font-semibold text-slate-700" aria-live="polite">{locality}</p>}
           {accuracy != null && accuracy > 5000 && <p role="status" className="mt-1 text-[11px] font-medium text-amber-800">Approximate location — search or drag pin to refine</p>}
         </div>
-        <motion.button type="button" onClick={onLocate} disabled={locating} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full shrink-0 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3 text-xs font-bold text-leaf hover:bg-indigo-100 md:w-auto">
+        {showLocateButton && <motion.button type="button" onClick={onLocate} disabled={locating} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target w-full shrink-0 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3 text-xs font-bold text-leaf hover:bg-indigo-100 md:w-auto">
           {locating ? "Locating…" : "◎ Locate Me"}
-        </motion.button>
-      </div>
+        </motion.button>}
+      </div>}
       <form onSubmit={(event) => { event.preventDefault(); setSearchRevision((revision) => revision + 1); }} className="flex flex-col gap-2 md:flex-row">
         <label className="sr-only" htmlFor="location-search">Search an Indian city, town, or locality</label>
         <input id="location-search" value={query} onChange={(event) => { setQuery(event.target.value); setResults([]); }} placeholder="Search an Indian city, town, or locality" className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-sm outline-none" />
