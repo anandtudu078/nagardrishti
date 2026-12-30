@@ -484,6 +484,10 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
           onMapMove={setMapCenter}
         />
       </div>
+      <div aria-hidden="true" className="map-atmosphere pointer-events-none absolute inset-0 z-[5] overflow-hidden">
+        <span className="ambient-orb ambient-orb-indigo" />
+        <span className="ambient-orb ambient-orb-emerald" />
+      </div>
       {location && !nearbyLoading && !nearbyError && nearbyTickets.length === 0 && <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[min(90%,420px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-white/70 bg-white/85 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-xl backdrop-blur-md">No issues reported in this area yet. Be the first to report.</div>}
 
       <AnimatePresence mode="wait" initial={false}>

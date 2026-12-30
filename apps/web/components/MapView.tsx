@@ -2,9 +2,9 @@
 
 import L from "leaflet";
 import { motion } from "framer-motion";
-import { Circle, CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
+import { Circle, MapContainer, Marker, Popup, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import type { Category, Ticket } from "@/lib/api";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Coordinate } from "@/lib/location";
 import "leaflet/dist/leaflet.css";
 
@@ -26,16 +26,26 @@ type MapProps = {
 function colorFor(status: Ticket["status"]): string {
   if (status === "resolved") return "#10B981";
   if (status === "escalated") return "#EF4444";
-  if (status === "in_progress") return "#D97706";
+  if (status === "in_progress") return "#4F46E5";
   return "#F59E0B";
 }
 
 function ticketIcon(status: Ticket["status"]): L.DivIcon {
+  const color = colorFor(status);
   return L.divIcon({
     className: "ticket-marker",
-    html: `<div class="map-pin" style="background:${colorFor(status)}"><div class="map-pin-inner"></div></div>`,
-    iconSize: [22, 22],
-    iconAnchor: [11, 22],
+    html: `<span class="ticket-dot" style="--ticket-color:${color};background-color:${color}"></span>`,
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
+}
+
+function userLocationIcon(): L.DivIcon {
+  return L.divIcon({
+    className: "user-location-marker",
+    html: '<span class="user-location-radar" aria-hidden="true"><span class="user-location-radar-ring"></span><span class="user-location-radar-ring user-location-radar-ring-delayed"></span><span class="user-location-dot"></span></span>',
+    iconSize: [44, 44],
+    iconAnchor: [22, 22],
   });
 }
 
@@ -63,7 +73,15 @@ function MapMove({ onMapMove }: { onMapMove?: MapProps["onMapMove"] }) {
 
 function Recenter({ location, zoom }: { location: Coordinate; zoom: number }) {
   const map = useMap();
-  useEffect(() => { map.setView(location, zoom); }, [location, map, zoom]);
+  const previousView = useRef<{ location: Coordinate; zoom: number } | null>(null);
+  useEffect(() => {
+    const previous = previousView.current;
+    const locationChanged = !previous || previous.location[0] !== location[0] || previous.location[1] !== location[1];
+    if (!locationChanged && previous?.zoom === zoom) return;
+    previousView.current = { location, zoom };
+    if (previous) map.flyTo(location, zoom, { animate: true, duration: 1.1, easeLinearity: 0.25 });
+    else map.setView(location, zoom);
+  }, [location, map, zoom]);
   return null;
 }
 
@@ -101,20 +119,24 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
       <MapResize resizeKey={resizeKey} />
       <MapClick onPick={onPick} />
       <MapMove onMapMove={onMapMove} />
-      {mapLayer === "map" ? <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      /> : <>
-        <TileLayer
-          attribution="Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics"
-          url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-        />
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-          url="https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png"
-          opacity={0.8}
-        />
-      </>}
+      <TileLayer
+        className="basemap-crossfade"
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+        opacity={mapLayer === "map" ? 1 : 0}
+      />
+      <TileLayer
+        className="basemap-crossfade"
+        attribution="Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics"
+        url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+        opacity={mapLayer === "satellite" ? 1 : 0}
+      />
+      <TileLayer
+        className="basemap-crossfade"
+        attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>'
+        url="https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png"
+        opacity={mapLayer === "satellite" ? 0.82 : 0}
+      />
       <div className={`glass-surface absolute right-3 z-[1000] flex rounded-full p-1 ${headerOffset ? "top-20 sm:top-24" : "top-3"}`}>
         <motion.button
           type="button"
@@ -133,10 +155,10 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
           className={`relative tap-target rounded-full px-3 text-xs font-bold transition-colors ${mapLayer === "satellite" ? "text-white" : "text-slate-600 hover:text-indigo-700"}`}
         >{mapLayer === "satellite" && <motion.span layoutId="map-layer-indicator" transition={{ type: "spring", stiffness: 420, damping: 34 }} className="absolute inset-0 rounded-full bg-leaf shadow-sm" />}<span className="relative z-10">Satellite</span></motion.button>
       </div>
-      {userLocation && userAccuracy != null && userAccuracy > 0 && <Circle center={userLocation} radius={userAccuracy} pathOptions={{ color: "#10B981", weight: 1, fillColor: "#10B981", fillOpacity: 0.12 }} />}
-      {userLocation && <CircleMarker center={userLocation} radius={8} pathOptions={{ color: "#ffffff", weight: 3, fillColor: "#10B981", fillOpacity: 0.82 }}>
-        <Tooltip direction="top" offset={[0, -7]} permanent>You are here</Tooltip>
-      </CircleMarker>}
+      {userLocation && userAccuracy != null && userAccuracy > 0 && <Circle center={userLocation} radius={userAccuracy} pathOptions={{ color: "#4F46E5", weight: 1.5, fillColor: "#4F46E5", fillOpacity: 0.1 }} />}
+      {userLocation && <Marker position={userLocation} icon={userLocationIcon()} keyboard={false} zIndexOffset={1000}>
+        <Tooltip direction="top" offset={[0, -14]} permanent>You are here</Tooltip>
+      </Marker>}
       {tickets.map((ticket) => (
         <Marker
           key={ticket.id}
