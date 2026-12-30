@@ -180,6 +180,30 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
     }
 
 
+def test_nearby_endpoint_filters_open_tickets_by_department(monkeypatch):
+    rows = [
+        {"id": "roads", "department": "PWD / Road Construction Department", "status": "pending", "distance_m": 42},
+        {"id": "water", "department": "Water Supply / PHED / Jal Board", "status": "pending", "distance_m": 28},
+        {"id": "resolved", "department": "PWD / Road Construction Department", "status": "resolved", "distance_m": 12},
+    ]
+    requested = []
+
+    def nearby_rows(ward=None, latitude=None, longitude=None, radius_m=5000):
+        requested.append((latitude, longitude, radius_m))
+        return rows
+
+    monkeypatch.setattr(main, "_all_tickets", nearby_rows)
+
+    response = client.get(
+        "/api/tickets/nearby?lat=23.7&lng=86.4&department=PWD%20%2F%20Road%20Construction%20Department"
+    )
+
+    assert response.status_code == 200
+    assert [ticket["id"] for ticket in response.json()] == ["roads"]
+    assert response.json()[0]["distance_m"] == 42
+    assert requested == [(23.7, 86.4, 100)]
+
+
 def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(monkeypatch):
     ticket = {
         "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
@@ -187,6 +211,7 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
         "status": "resolved", "photo_url": "https://example.test/issue.jpg",
         "resolution_photo_url": "proof.jpg", "latitude": 25.6, "longitude": 85.1,
         "department": "PWD / Road Construction Department", "jurisdiction_label": "Central, Bihar, India",
+        "district": None, "state": None, "pin_code": None,
         "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-02T10:00:00+00:00",
     }
     database = TrackingSupabase(ticket)
@@ -235,6 +260,7 @@ def test_reverse_geocode_returns_indian_address_parts_and_jurisdiction(monkeypat
     assert response.status_code == 200
     assert response.json() == {
         "locality": "Boring Road",
+        "ward": "Boring Road",
         "district": "Patna",
         "state": "Bihar",
         "pin_code": "800001",
@@ -263,7 +289,7 @@ def test_reverse_geocode_returns_empty_optional_address_parts_when_missing(monke
 
     assert response.status_code == 200
     assert response.json() == {
-        "locality": "", "district": "", "state": "", "pin_code": "", "jurisdiction_label": "India",
+        "locality": "", "ward": "", "district": "", "state": "", "pin_code": "", "jurisdiction_label": "India",
     }
 
 
@@ -282,7 +308,7 @@ def test_reverse_geocode_builds_jurisdiction_from_city_district_and_state(monkey
 
     assert response.status_code == 200
     assert response.json() == {
-        "locality": "Dhanbad", "district": "Dhanbad", "state": "Jharkhand", "pin_code": "",
+        "locality": "Dhanbad", "ward": "Dhanbad", "district": "Dhanbad", "state": "Jharkhand", "pin_code": "",
         "jurisdiction_label": "Dhanbad, Jharkhand",
     }
 
@@ -309,6 +335,27 @@ def test_reverse_geocode_caches_rounded_coordinates(monkeypatch):
 
     assert first.status_code == second.status_code == 200
     assert first.json() == second.json()
+    assert len(requested) == 1
+
+
+def test_reverse_geocode_cache_uses_three_decimal_coordinates(monkeypatch):
+    requested = []
+
+    class NominatimResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"address": {"city": "Dhanbad", "state": "Jharkhand"}}
+
+    monkeypatch.setattr(main, "_reverse_geocode_cache", {})
+    monkeypatch.setattr(main, "_last_nominatim_request", 0.0)
+    monkeypatch.setattr(main.httpx, "get", lambda *args, **kwargs: (requested.append(kwargs) or NominatimResponse()))
+
+    first = client.get("/api/location/reverse?lat=23.79531&lng=86.43031")
+    second = client.get("/api/location/reverse?lat=23.79549&lng=86.43049")
+
+    assert first.status_code == second.status_code == 200
     assert len(requested) == 1
 
 
@@ -384,9 +431,11 @@ def test_create_ticket_avoids_optional_address_columns_in_insert(monkeypatch):
     assert not {"district", "state", "pin_code"}.intersection(database.query.values)
     assert database.query.values["ward"] == "Central Ward"
     assert database.query.values["jurisdiction_label"] == "Bank More, Dhanbad, Jharkhand"
-    assert "District: Dhanbad" in database.query.values["summary"]
-    assert "State: Jharkhand" in database.query.values["summary"]
-    assert "PIN: 826001" in database.query.values["summary"]
+    assert response.json()["summary"] == "A civic issue to inspect"
+    assert response.json()["district"] == "Dhanbad"
+    assert response.json()["state"] == "Jharkhand"
+    assert response.json()["pin_code"] == "826001"
+    assert "nd-address" in database.query.values["summary"]
 
 
 def test_create_ticket_returns_insert_failure_detail_outside_production(monkeypatch):
@@ -444,7 +493,7 @@ def test_ticket_creation_reports_email_dispatch_false_without_resend_configurati
     assert response.json()["email_dispatched"] is False
 
 
-def test_ticket_creation_dispatches_email_to_case_insensitive_department_contact(monkeypatch):
+def test_ticket_creation_queues_email_for_case_insensitive_department_contact(monkeypatch):
     database = DispatchSupabase([{
         "jurisdiction_label": "example city, REGION, country",
         "department": "pwd / road construction department",
@@ -461,6 +510,8 @@ def test_ticket_creation_dispatches_email_to_case_insensitive_department_contact
         return SimpleNamespace(raise_for_status=lambda: None)
 
     monkeypatch.setattr(main, "httpx", SimpleNamespace(post=send_email), raising=False)
+    scheduled = []
+    monkeypatch.setattr(main.BackgroundTasks, "add_task", lambda self, func, *args, **kwargs: scheduled.append((func, args)))
     response = client.post("/api/tickets", json={
         "category": "pothole", "summary": "Broken road near the market", "ward": "Central",
         "department": "PWD / Road Construction Department", "jurisdiction_label": "Example City, Region, Country",
@@ -478,6 +529,9 @@ def test_ticket_creation_dispatches_email_to_case_insensitive_department_contact
         "jurisdiction_label": "Example City, Region, Country",
         "department": "PWD / Road Construction Department",
     }
+    assert sent == []
+    assert len(scheduled) == 1
+    scheduled[0][0](*scheduled[0][1])
     assert len(sent) == 1
     message = sent[0]["json"]
     assert sent[0]["url"] == "https://api.resend.com/emails"
@@ -524,7 +578,7 @@ def test_ticket_creation_still_succeeds_when_contact_or_email_dispatch_fails(mon
     }, headers={"X-Forwarded-For": "198.51.100.63" if not resend_failure else "198.51.100.64"})
 
     assert response.status_code == 201
-    assert response.json()["email_dispatched"] is False
+    assert response.json()["email_dispatched"] is resend_failure
 
 
 def test_ticket_list_filters_by_department_and_jurisdiction(monkeypatch):
@@ -539,6 +593,28 @@ def test_ticket_list_filters_by_department_and_jurisdiction(monkeypatch):
 
     assert response.status_code == 200
     assert [ticket["id"] for ticket in response.json()] == ["match"]
+
+
+def test_ticket_list_filters_by_state_and_district(monkeypatch):
+    rows = [
+        {"id": "match", "summary": main._summary_with_address("Road issue", {"state": "Jharkhand", "district": "Dhanbad"})},
+        {"id": "other-district", "summary": main._summary_with_address("Road issue", {"state": "Jharkhand", "district": "Ranchi"})},
+        {"id": "other-state", "summary": main._summary_with_address("Road issue", {"state": "Bihar", "district": "Dhanbad"})},
+    ]
+    monkeypatch.setattr(main, "_all_tickets", lambda *args, **kwargs: rows)
+
+    response = client.get("/api/tickets?state=Jharkhand&district=Dhanbad")
+
+    assert response.status_code == 200
+    assert [ticket["id"] for ticket in response.json()] == ["match"]
+
+
+def test_request_validation_error_uses_structured_detail_string():
+    response = client.post("/api/admin/verify", json={"unexpected": "value"})
+
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], str)
+    assert "unexpected" in response.json()["detail"]
 
 
 def test_track_ticket_lookup_returns_404_when_missing(monkeypatch):
@@ -653,6 +729,8 @@ def test_classification_has_safe_local_fallback(monkeypatch):
     assert response.status_code == 200
     assert response.json()["category"] == "pothole"
     assert response.json()["source"] == "local"
+    assert response.json()["department"] == "PWD / Road Construction Department"
+    assert response.json()["severity"] in {"low", "medium", "high", "critical"}
 
 
 def test_classification_routes_traffic_signal_issues_to_traffic_category(monkeypatch):

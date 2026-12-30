@@ -12,15 +12,14 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -61,6 +60,7 @@ logger = logging.getLogger(__name__)
 NOMINATIM_USER_AGENT = "NagarDrishti/1.0 (+https://nagardrishti-blond.vercel.app)"
 NOMINATIM_CACHE_TTL_SECONDS = 60
 NOMINATIM_MIN_INTERVAL_SECONDS = 1.0
+ADDRESS_DETAILS_MARKER = " [nd-address:"
 _reverse_geocode_cache: dict[tuple[float, float], tuple[float, dict[str, str]]] = {}
 _nominatim_lock = threading.Lock()
 _last_nominatim_request = 0.0
@@ -91,10 +91,15 @@ def _create_supabase_client():
 try:
     supabase = _create_supabase_client()
 except Exception:
+    logger.exception("Could not initialize the Supabase client")
     supabase = None
 
 
-class TicketCreate(BaseModel):
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TicketCreate(StrictModel):
     category: Category
     summary: str = Field(min_length=5, max_length=500)
     ward: str = Field(min_length=1, max_length=80)
@@ -108,35 +113,36 @@ class TicketCreate(BaseModel):
     photo_url: str = Field(min_length=1, max_length=MAX_IMAGE_DATA_URL_LENGTH)
 
 
-class DuplicateCheck(BaseModel):
+class DuplicateCheck(StrictModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     category: Category | None = None
     radius_m: float = Field(default=50, gt=0, le=5000)
 
 
-class UpvoteRequest(BaseModel):
+class UpvoteRequest(StrictModel):
     voter_key: str = Field(min_length=1, max_length=128)
 
 
-class StatusUpdate(BaseModel):
+class StatusUpdate(StrictModel):
     status: TicketStatus
     resolution_photo_url: str | None = Field(default=None, max_length=MAX_IMAGE_DATA_URL_LENGTH)
 
 
-class ClassifyRequest(BaseModel):
+class ClassifyRequest(StrictModel):
     photo_url: str | None = Field(default=None, max_length=MAX_IMAGE_DATA_URL_LENGTH)
     description: str = Field(default="", max_length=1000)
 
 
-class AdminVerifyRequest(BaseModel):
+class AdminVerifyRequest(StrictModel):
     passcode: str | None = None
 
 
-class ClassificationResult(BaseModel):
+class ClassificationResult(StrictModel):
     category: Category
+    department: Department
     summary: str = Field(min_length=1, max_length=160)
-    confidence: float = Field(ge=0, le=1)
+    severity: Literal["low", "medium", "high", "critical"]
 
 
 def now_iso() -> str:
@@ -169,7 +175,11 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
     )
     if oversized_image:
         return JSONResponse(status_code=413, content={"detail": "Image uploads must be 5 MB or smaller."})
-    return await request_validation_exception_handler(request, exc)
+    details = [
+        f"{'.'.join(str(part) for part in error.get('loc', ())[1:]) or 'request'}: {error.get('msg', 'invalid value')}"
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": "; ".join(details) or "Request validation failed."})
 
 
 def _require_supabase():
@@ -252,20 +262,59 @@ def _is_strict_prod() -> bool:
 def _get_ticket(ticket_id: str) -> dict[str, Any] | None:
     database = _require_supabase()
     result = database.table("tickets").select(TICKET_FIELDS).eq("id", ticket_id).maybe_single().execute()
-    return result.data
+    return _present_ticket(result.data) if result.data else None
 
 
 def _make_tracking_code() -> str:
     return f"ND-{secrets.token_hex(4).upper()}"
 
 
-def _dispatch_ticket_email(ticket: dict[str, Any]) -> bool:
+def _summary_with_address(summary: str, details: dict[str, str | None]) -> str:
+    stored_details = {key: value.strip() for key, value in details.items() if value and value.strip()}
+    if not stored_details:
+        return summary
+    encoded = quote(json.dumps(stored_details, ensure_ascii=False, separators=(",", ":")))
+    return f"{summary}{ADDRESS_DETAILS_MARKER}{encoded}]"
+
+
+def _present_ticket(row: dict[str, Any]) -> dict[str, Any]:
+    ticket = dict(row)
+    summary = str(ticket.get("summary") or "")
+    details: dict[str, str] = {}
+    marker_index = summary.rfind(ADDRESS_DETAILS_MARKER)
+    if marker_index >= 0 and summary.endswith("]"):
+        encoded = summary[marker_index + len(ADDRESS_DETAILS_MARKER):-1]
+        try:
+            parsed = json.loads(unquote(encoded))
+            if isinstance(parsed, dict):
+                details = {key: str(parsed[key]) for key in ("district", "state", "pin_code") if parsed.get(key)}
+                summary = summary[:marker_index]
+        except (json.JSONDecodeError, TypeError, ValueError):
+            details = {}
+    else:
+        legacy = re.search(r" \[Address: (.+)\]$", summary)
+        if legacy:
+            for item in legacy.group(1).split(";"):
+                key, separator, value = item.partition(":")
+                normalized_key = {"district": "district", "state": "state", "pin": "pin_code"}.get(key.strip().casefold())
+                if separator and normalized_key and value.strip():
+                    details[normalized_key] = value.strip()
+            if details:
+                summary = summary[:legacy.start()]
+    ticket["summary"] = summary
+    for key in ("district", "state", "pin_code"):
+        if not ticket.get(key):
+            ticket[key] = details.get(key)
+    return ticket
+
+
+def _find_department_contact_email(ticket: dict[str, Any]) -> str | None:
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     from_email = os.getenv("RESEND_FROM_EMAIL", "").strip()
     jurisdiction = str(ticket.get("jurisdiction_label") or "").strip()
     department = str(ticket.get("department") or "").strip()
     if not api_key or not from_email or not jurisdiction or not department:
-        return False
+        return None
 
     try:
         result = _require_supabase().table("department_contacts").select(
@@ -278,15 +327,27 @@ def _dispatch_ticket_email(ticket: dict[str, Any]) -> bool:
             and str(row.get("contact_email") or "").strip()
         ), None)
         if not contact:
-            return False
+            return None
+        return str(contact["contact_email"]).strip()
+    except Exception:
+        logger.exception("Department contact lookup failed for ticket %s", ticket.get("tracking_code", "unknown"))
+        return None
 
+
+def _dispatch_ticket_email(ticket: dict[str, Any], recipient: str) -> None:
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    from_email = os.getenv("RESEND_FROM_EMAIL", "").strip()
+    if not api_key or not from_email:
+        return
+
+    try:
         latitude = ticket["latitude"]
         longitude = ticket["longitude"]
         tracking_code = str(ticket["tracking_code"])
+        department = str(ticket.get("department") or "Not specified")
         frontend_url = (os.getenv("FRONTEND_URL") or os.getenv("WEB_ORIGIN") or "http://localhost:3000").strip().rstrip("/")
         tracking_url = f"{frontend_url}/?track={quote(tracking_code)}"
-        maps_query = quote(f"{latitude},{longitude}")
-        maps_url = f"https://www.google.com/maps/search/?api=1&query={maps_query}"
+        maps_url = f"https://www.google.com/maps/search/?api=1&query={quote(f'{latitude},{longitude}')}"
         photo_url = str(ticket.get("photo_url") or "Not provided")
         summary = str(ticket.get("summary") or "Civic issue reported")
         category = str(ticket.get("category") or "other")
@@ -296,33 +357,20 @@ def _dispatch_ticket_email(ticket: dict[str, Any]) -> bool:
         state = str(ticket.get("state") or "Not specified")
         pin_code = str(ticket.get("pin_code") or "Not specified")
         coordinates = f"{latitude}, {longitude}"
-
         text = "\n".join([
-            f"New civic complaint: {tracking_code}",
-            f"Department: {department}",
-            f"Jurisdiction: {jurisdiction}",
-            f"Ward / Locality: {ward}",
-            f"District: {district}",
-            f"State: {state}",
-            f"PIN Code: {pin_code}",
-            f"AI category: {category}",
-            f"AI summary: {summary}",
-            f"Exact coordinates (latitude, longitude): {coordinates}",
-            f"Google Maps: {maps_url}",
-            f"Evidence photo: {photo_url}",
-            f"Track complaint: {tracking_url}",
+            f"New civic complaint: {tracking_code}", f"Department: {department}", f"Jurisdiction: {jurisdiction}",
+            f"Ward / Locality: {ward}", f"District: {district}", f"State: {state}", f"PIN Code: {pin_code}",
+            f"AI category: {category}", f"AI summary: {summary}", f"Exact coordinates (latitude, longitude): {coordinates}",
+            f"Google Maps: {maps_url}", f"Evidence photo: {photo_url}", f"Track complaint: {tracking_url}",
         ])
         html_body = "".join([
-            f"<h2>New civic complaint: {html.escape(tracking_code)}</h2>",
-            "<ul>",
+            f"<h2>New civic complaint: {html.escape(tracking_code)}</h2><ul>",
             f"<li><strong>Department:</strong> {html.escape(department)}</li>",
             f"<li><strong>Jurisdiction:</strong> {html.escape(jurisdiction)}</li>",
             f"<li><strong>Ward / Locality:</strong> {html.escape(ward)}</li>",
-            f"<li><strong>District:</strong> {html.escape(district)}</li>",
-            f"<li><strong>State:</strong> {html.escape(state)}</li>",
+            f"<li><strong>District:</strong> {html.escape(district)}</li>", f"<li><strong>State:</strong> {html.escape(state)}</li>",
             f"<li><strong>PIN Code:</strong> {html.escape(pin_code)}</li>",
-            f"<li><strong>AI category:</strong> {html.escape(category)}</li>",
-            f"<li><strong>AI summary:</strong> {html.escape(summary)}</li>",
+            f"<li><strong>AI category:</strong> {html.escape(category)}</li>", f"<li><strong>AI summary:</strong> {html.escape(summary)}</li>",
             f"<li><strong>Exact coordinates (latitude, longitude):</strong> {html.escape(coordinates)}</li>",
             f'<li><strong>Google Maps:</strong> <a href="{html.escape(maps_url, quote=True)}">Open location</a></li>',
             f'<li><strong>Evidence photo:</strong> <a href="{html.escape(photo_url, quote=True)}">View evidence</a></li>',
@@ -332,20 +380,12 @@ def _dispatch_ticket_email(ticket: dict[str, Any]) -> bool:
         response = httpx.post(
             "https://api.resend.com/emails",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={
-                "from": from_email,
-                "to": [str(contact["contact_email"]).strip()],
-                "subject": f"New civic complaint {tracking_code} — {department}",
-                "html": html_body,
-                "text": text,
-            },
+            json={"from": from_email, "to": [recipient], "subject": f"New civic complaint {tracking_code} — {department}", "html": html_body, "text": text},
             timeout=8.0,
         )
         response.raise_for_status()
-        return True
     except Exception:
         logger.exception("Department email dispatch failed for ticket %s", ticket.get("tracking_code", "unknown"))
-        return False
 
 
 @app.get("/health")
@@ -363,7 +403,7 @@ def reverse_geocode(
     lng: float = Query(ge=-180, le=180),
 ) -> dict[str, str]:
     global _last_nominatim_request
-    cache_key = (round(lat, 5), round(lng, 5))
+    cache_key = (round(lat, 3), round(lng, 3))
 
     with _nominatim_lock:
         now = time.monotonic()
@@ -403,7 +443,7 @@ def reverse_geocode(
             "suburb", "neighbourhood", "city_district", "quarter", "hamlet", "town", "village", "city", "municipality",
         )
         city = first_address_value("city", "town", "municipality", "village")
-        district = first_address_value("county", "state_district")
+        district = first_address_value("county", "state_district", "city")
         state = first_address_value("state")
         pin_code = first_address_value("postcode")
         country = first_address_value("country")
@@ -414,6 +454,7 @@ def reverse_geocode(
         jurisdiction_label = ", ".join(jurisdiction_parts) or str(result.get("display_name") or "")
         address_result = {
             "locality": locality,
+            "ward": locality,
             "district": district,
             "state": state,
             "pin_code": pin_code,
@@ -443,6 +484,8 @@ def list_tickets(
     status: TicketStatus | None = Query(default=None),
     department: Department | None = Query(default=None),
     jurisdiction: str | None = Query(default=None, min_length=1, max_length=200),
+    district: str | None = Query(default=None, min_length=1, max_length=100),
+    state: str | None = Query(default=None, min_length=1, max_length=100),
     lat: float | None = Query(default=None, ge=-90, le=90),
     lng: float | None = Query(default=None, ge=-180, le=180),
     radius_m: float = Query(default=5000, gt=0, le=50000),
@@ -459,6 +502,7 @@ def list_tickets(
         if not _is_strict_prod():
             detail = f"Ticket service error: {exc}"
         raise HTTPException(status_code=503, detail=detail) from exc
+    rows = [_present_ticket(row) for row in rows]
     if category:
         rows = [row for row in rows if row["category"] == category]
     if status:
@@ -468,7 +512,37 @@ def list_tickets(
     if jurisdiction:
         needle = jurisdiction.strip().casefold()
         rows = [row for row in rows if needle in (row.get("jurisdiction_label") or "").casefold()]
+    if district:
+        needle = district.strip().casefold()
+        rows = [row for row in rows if needle in (row.get("district") or "").casefold()]
+    if state:
+        needle = state.strip().casefold()
+        rows = [row for row in rows if needle in (row.get("state") or "").casefold()]
     return rows
+
+
+@app.get("/api/tickets/nearby")
+def nearby_tickets(
+    lat: float = Query(ge=-90, le=90),
+    lng: float = Query(ge=-180, le=180),
+    department: Department | None = Query(default=None),
+    radius_m: float = Query(default=100, gt=0, le=5000),
+) -> list[dict[str, Any]]:
+    try:
+        rows = [_present_ticket(row) for row in _all_tickets(latitude=lat, longitude=lng, radius_m=radius_m)]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Nearby ticket lookup failed")
+        detail = "Nearby ticket lookup is temporarily unavailable"
+        if not _is_strict_prod():
+            detail = f"Nearby ticket lookup error: {exc}"
+        raise HTTPException(status_code=503, detail=detail) from exc
+    return [
+        row for row in rows
+        if row.get("status") != "resolved"
+        and (department is None or str(row.get("department") or "").casefold() == department.casefold())
+    ]
 
 
 @app.get("/api/tickets/track/{tracking_code}")
@@ -489,11 +563,14 @@ def track_ticket(request: Request, tracking_code: str) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("Ticket tracking lookup failed for code %s", normalized_code)
         raise HTTPException(status_code=503, detail="Ticket tracking is temporarily unavailable") from exc
-    ticket = result.data
+    ticket = _present_ticket(result.data) if result.data else None
     if not ticket or ticket["tracking_code"].casefold() != normalized_code.casefold():
         raise HTTPException(status_code=404, detail="Ticket not found")
-    return {field: ticket.get(field) for field in TRACKING_FIELDS.split(",")}
+    response = {field: ticket.get(field) for field in TRACKING_FIELDS.split(",")}
+    response.update({key: ticket.get(key) for key in ("district", "state", "pin_code")})
+    return response
 
 
 @app.post("/api/ai/classify")
@@ -501,8 +578,9 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
     _validate_image_reference(request.photo_url)
     category: str = "other"
     summary = request.description.strip()[:160]
-    confidence = 0.45
+    severity: Literal["low", "medium", "high", "critical"] = "medium"
     used_ai = False
+    department = DEPARTMENT_BY_CATEGORY[category]
     api_key = os.getenv("GEMINI_API_KEY")
     if api_key:
         try:
@@ -510,7 +588,7 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
             from google.genai import types
 
             content: list[Any] = [
-                "Inspect the civic issue photo and user note in India. Return only JSON with category (one of pothole, garbage, streetlight, water, drainage, traffic, other), summary (short plain text), and confidence (0 to 1). Classify road surface damage and potholes as pothole; uncollected waste as garbage; public street lighting or power faults as streetlight; water supply leaks or outages as water; blocked drains or sewer overflow as drainage; traffic signals, road signs, crossings, or traffic safety/transport issues as traffic; and other matters as other. Department routing is: pothole -> PWD / Road Construction Department; garbage -> Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads); streetlight -> Electricity Board / DISCOM (Streetlights & Power); water -> Water Supply / PHED / Jal Board; drainage -> Drainage & Sewerage Board; traffic -> Traffic Police / Transport Department; other -> District Collectorate / DC Office (General Grievance).",
+                "Inspect the civic issue photo and user note in India. Return JSON with exactly category, department, summary, and severity. category must be one of pothole, garbage, streetlight, water, drainage, traffic, other. department must be one of the canonical departments listed here and must match the issue category: pothole -> PWD / Road Construction Department; garbage -> Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads); streetlight -> Electricity Board / DISCOM (Streetlights & Power); water -> Water Supply / PHED / Jal Board; drainage -> Drainage & Sewerage Board; traffic -> Traffic Police / Transport Department; other -> District Collectorate / DC Office (General Grievance). severity must be low, medium, high, or critical. Return a concise, factual summary without invented details.",
                 f"User note: {request.description.strip() or 'No note supplied.'}",
             ]
             if request.photo_url:
@@ -531,11 +609,14 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
             payload = json.loads(response.text or "{}")
             if payload.get("category") in CATEGORIES:
                 category = payload["category"]
+            expected_department = DEPARTMENT_BY_CATEGORY[category]
+            department = payload.get("department") if payload.get("department") == expected_department else expected_department
             summary = str(payload.get("summary") or summary or "Civic issue reported")[:160]
-            confidence = max(0.0, min(float(payload.get("confidence", 0.7)), 1.0))
+            if payload.get("severity") in {"low", "medium", "high", "critical"}:
+                severity = payload["severity"]
             used_ai = True
-        except Exception:
-            # Do not leak provider response data or credentials; continue with local classification.
+        except Exception as exc:
+            logger.warning("Gemini classification failed; using local classification (%s)", type(exc).__name__)
             used_ai = False
     if not used_ai:
         text = f"{request.description}".lower()
@@ -549,7 +630,8 @@ def classify_issue(request: ClassifyRequest) -> dict[str, Any]:
         }
         category = next((name for name, words in keywords.items() if any(word in text for word in words)), "other")
         summary = summary or "Civic issue reported from photo"
-    return {"category": category, "summary": summary, "confidence": confidence, "source": "gemini" if used_ai else "local"}
+        department = DEPARTMENT_BY_CATEGORY[category]
+    return {"category": category, "department": department, "summary": summary, "severity": severity, "source": "gemini" if used_ai else "local"}
 
 
 @app.post("/api/tickets/check-duplicates")
@@ -568,26 +650,22 @@ def check_duplicates(request: DuplicateCheck) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("Ticket duplicate check failed")
         raise HTTPException(status_code=503, detail="Duplicate check is temporarily unavailable") from exc
     return {"radius_m": request.radius_m, "matches": nearby, "has_duplicate": bool(nearby)}
 
 
 @app.post("/api/tickets", status_code=201)
 @limiter.limit("5/minute")
-def create_ticket(request: Request, ticket_request: TicketCreate) -> dict[str, Any]:
+def create_ticket(request: Request, ticket_request: TicketCreate, background_tasks: BackgroundTasks) -> dict[str, Any]:
     _validate_image_reference(ticket_request.photo_url)
     tracking_code = _make_tracking_code()
-    address_details: list[str] = []
-    if ticket_request.district and ticket_request.district.strip():
-        address_details.append(f"District: {ticket_request.district.strip()}")
-    if ticket_request.state and ticket_request.state.strip():
-        address_details.append(f"State: {ticket_request.state.strip()}")
-    pin_code = (ticket_request.pin_code or "").strip()
-    if pin_code:
-        address_details.append(f"PIN: {pin_code}")
-    summary = ticket_request.summary.strip()
-    if address_details:
-        summary = f"{summary} [Address: {'; '.join(address_details)}]"
+    pin_code = (ticket_request.pin_code or "").strip() or None
+    summary = _summary_with_address(ticket_request.summary.strip(), {
+        "district": ticket_request.district,
+        "state": ticket_request.state,
+        "pin_code": pin_code,
+    })
     values = {
         "tracking_code": tracking_code,
         "category": ticket_request.category,
@@ -604,11 +682,14 @@ def create_ticket(request: Request, ticket_request: TicketCreate) -> dict[str, A
         result = _require_supabase().table("tickets").insert(values).execute()
         if not result.data:
             raise RuntimeError("Ticket insert returned no row")
-        saved_ticket = dict(result.data[0])
+        saved_ticket = _present_ticket(dict(result.data[0]))
         saved_ticket["district"] = (ticket_request.district or "").strip() or None
         saved_ticket["state"] = (ticket_request.state or "").strip() or None
-        saved_ticket["pin_code"] = pin_code or None
-        saved_ticket["email_dispatched"] = _dispatch_ticket_email(saved_ticket)
+        saved_ticket["pin_code"] = pin_code
+        recipient = _find_department_contact_email(saved_ticket)
+        saved_ticket["email_dispatched"] = bool(recipient)
+        if recipient:
+            background_tasks.add_task(_dispatch_ticket_email, saved_ticket, recipient)
         return saved_ticket
     except HTTPException:
         raise
@@ -631,6 +712,7 @@ def upvote_ticket(ticket_id: str, request: UpvoteRequest) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("Ticket upvote failed for ticket %s", ticket_id)
         raise HTTPException(status_code=409, detail="This device has already upvoted or the ticket was not found") from exc
 
 
@@ -654,10 +736,11 @@ def update_ticket_status(
         result = _require_supabase().table("tickets").update(values).eq("id", ticket_id).execute()
         if not result.data:
             raise HTTPException(status_code=404, detail="Ticket not found")
-        return result.data[0]
+        return _present_ticket(result.data[0])
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("Ticket status update failed for ticket %s", ticket_id)
         raise HTTPException(status_code=503, detail="Could not update ticket status") from exc
 
 
@@ -677,12 +760,13 @@ def run_escalations(
         for ticket in candidates:
             update = {"status": "escalated", "escalated_at": now_iso()}
             result = _require_supabase().table("tickets").update(update).eq("id", ticket["id"]).execute()
-            updated = result.data[0] if result.data else {**ticket, **update}
+            updated = _present_ticket(result.data[0]) if result.data else _present_ticket({**ticket, **update})
             escalated.append({key: updated[key] for key in (
                 "id", "tracking_code", "category", "summary", "ward", "status", "created_at", "escalated_at"
             )})
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("Escalation packet generation failed")
         raise HTTPException(status_code=503, detail="Could not generate the escalation packet") from exc
     return {"generated_at": now_iso(), "threshold_days": 7, "count": len(escalated), "tickets": escalated}

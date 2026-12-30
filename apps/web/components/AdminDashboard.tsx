@@ -70,6 +70,9 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
   const [ward, setWard] = useState("all");
   const [department, setDepartment] = useState<Department | "all">("all");
   const [jurisdiction, setJurisdiction] = useState("");
+  const [district, setDistrict] = useState("");
+  const [state, setState] = useState("");
+  const [statusFilter, setStatusFilter] = useState<TicketStatus | "all">("all");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -170,6 +173,9 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
       if (ward !== "all") search.set("ward", ward);
       if (department !== "all") search.set("department", department);
       if (jurisdiction.trim()) search.set("jurisdiction", jurisdiction.trim());
+      if (district.trim()) search.set("district", district.trim());
+      if (state.trim()) search.set("state", state.trim());
+      if (statusFilter !== "all") search.set("status", statusFilter);
       const rows = await api<Ticket[]>(`/api/tickets?${search}`, {
         signal: controller.signal,
         headers: { "X-Admin-Passcode": adminPasscode },
@@ -186,7 +192,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
     finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [ward, department, jurisdiction, location, mapCenter, authReady, adminPasscode, resetUnauthorizedSession]);
+  }, [ward, department, jurisdiction, district, state, statusFilter, location, mapCenter, authReady, adminPasscode, resetUnauthorizedSession]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void refresh(), 350);
@@ -319,6 +325,17 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
               </label>
               <label className="block text-xs font-semibold text-slate-700">Area / jurisdiction
                 <input aria-label="Filter by area or jurisdiction" value={jurisdiction} onChange={(event) => setJurisdiction(event.target.value)} placeholder="Search city, region, or country" className="tap-target mt-1 w-full rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-leaf" />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">District
+                <input aria-label="Filter by district" value={district} onChange={(event) => setDistrict(event.target.value)} placeholder="Any district" className="tap-target mt-1 w-full rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-leaf" />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">State
+                <input aria-label="Filter by state" value={state} onChange={(event) => setState(event.target.value)} placeholder="Any state" className="tap-target mt-1 w-full rounded-xl border border-slate-200 px-3 text-xs font-normal outline-none focus:border-leaf" />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">Status
+                <select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as TicketStatus | "all")} className="tap-target mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold">
+                  <option value="all">All statuses</option><option value="pending">Pending</option><option value="in_progress">In Progress</option><option value="escalated">Escalated</option><option value="resolved">Resolved &amp; Verified</option>
+                </select>
               </label>
             </div>
             <div role="group" aria-label="Filter tickets" className="mt-3 -mx-1 overflow-x-auto overscroll-x-contain px-1 pb-1">

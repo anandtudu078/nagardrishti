@@ -55,6 +55,15 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [open, onClose]);
 
+  const activeTimelineStep = ticket?.status === "resolved"
+    ? 3
+    : ticket?.status === "escalated"
+      ? 2
+      : ticket?.status === "in_progress"
+        ? 1
+        : 0;
+  const timelineLabels = ["Reported", "Under review", "Escalated", "Resolved & verified"];
+
   if (!open) return null;
 
   return (
@@ -97,6 +106,16 @@ export default function TrackComplaint({ open, initialCode, requestVersion, onCl
             </div>
             <p className="mt-3 text-[11px] text-slate-500">Last updated {new Date(ticket.updated_at).toLocaleString()}</p>
           </div>
+
+          <section aria-label="Complaint status timeline" className="rounded-2xl border border-slate-200 bg-white p-4">
+            <h3 className="mb-3 text-sm font-bold">Status timeline</h3>
+            <ol className="space-y-3">
+              {timelineLabels.map((label, index) => <li key={label} className="flex items-start gap-3">
+                <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${index <= activeTimelineStep ? "bg-leaf text-white" : "border border-slate-300 text-slate-400"}`}>{index <= activeTimelineStep ? "✓" : index + 1}</span>
+                <div><p className={`text-sm font-semibold ${index <= activeTimelineStep ? "text-ink" : "text-slate-500"}`}>{label}</p>{index === 0 && <p className="mt-0.5 text-xs text-slate-500">{new Date(ticket.created_at).toLocaleString()}</p>}{index === activeTimelineStep && index > 0 && <p className="mt-0.5 text-xs text-slate-500">Current status: {statusLabel(ticket.status)}</p>}</div>
+              </li>)}
+            </ol>
+          </section>
 
           <div>
             <h3 className="mb-2 text-sm font-bold">Reported evidence</h3>

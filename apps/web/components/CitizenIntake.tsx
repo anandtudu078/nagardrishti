@@ -98,6 +98,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   const [category, setCategory] = useState<Category>("pothole");
   const [department, setDepartment] = useState<Department>(departmentForCategory("pothole"));
   const [departmentManuallySelected, setDepartmentManuallySelected] = useState(false);
+  const [severity, setSeverity] = useState<"low" | "medium" | "high" | "critical">("medium");
   const [summary, setSummary] = useState("");
   const [ward, setWard] = useState("");
   const [district, setDistrict] = useState("");
@@ -107,6 +108,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoOptimization, setPhotoOptimization] = useState("");
   const [matches, setMatches] = useState<Ticket[]>([]);
+  const [nearbyDepartmentMatches, setNearbyDepartmentMatches] = useState<Ticket[]>([]);
   const [nearbyTickets, setNearbyTickets] = useState<Ticket[]>([]);
   const [nearbyLoading, setNearbyLoading] = useState(false);
   const [nearbyError, setNearbyError] = useState(false);
@@ -136,6 +138,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
     setChecked(false);
     setCheckedLocation(null);
     setMatches([]);
+    setNearbyDepartmentMatches([]);
     setAllowDuplicate(false);
   }, [location]);
 
@@ -191,6 +194,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
     setChecked(false);
     setCheckedLocation(null);
     setMatches([]);
+    setNearbyDepartmentMatches([]);
     setAllowDuplicate(false);
   }
 
@@ -208,24 +212,26 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
       const dataUrl = await photoDataUrl(compressedFile);
       setPhotoFile(compressedFile);
       setPhoto(dataUrl);
-      setPhotoOptimization(`Photo optimized (${(file.size / (1024 * 1024)).toFixed(2)} MB → ${Math.max(1, Math.round(compressedFile.size / 1024))} KB)`);
+      setPhotoOptimization(`Photo optimized: ${(file.size / (1024 * 1024)).toFixed(2)} MB → ${Math.max(1, Math.round(compressedFile.size / 1024))} KB`);
       setStep(2);
       setChecked(false);
+      void classifyPhoto(dataUrl);
       setMessage("");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load photo.");
     }
   }
 
-  async function classifyPhoto() {
-    if (!photo) return;
+  async function classifyPhoto(photoOverride = photo) {
+    if (!photoOverride) return;
     setBusy(true);
     try {
-      const result = await api<{ category: Category; summary: string }>("/api/ai/classify", {
-        method: "POST", body: JSON.stringify({ photo_url: photo, description: summary }),
+      const result = await api<{ category: Category; department: Department; summary: string; severity: "low" | "medium" | "high" | "critical" }>("/api/ai/classify", {
+        method: "POST", body: JSON.stringify({ photo_url: photoOverride, description: summary }),
       });
       setCategory(result.category);
-      if (!departmentManuallySelected) setDepartment(departmentForCategory(result.category));
+      setSeverity(result.severity);
+      if (!departmentManuallySelected) setDepartment(result.department || departmentForCategory(result.category));
       if (!summary.trim()) setSummary(result.summary);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Photo tagging is unavailable.");
@@ -264,11 +270,19 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
     if (!point) return setMessage("Choose a location with GPS, search, or a map pin before checking nearby reports.");
     setBusy(true); setMessage("");
     try {
-      const result = await api<{ matches: Ticket[] }>("/api/tickets/check-duplicates", {
-        method: "POST", body: JSON.stringify({ latitude: point[0], longitude: point[1], category, radius_m: 50 }),
-      });
+      const nearbySearch = new URLSearchParams({ lat: String(point[0]), lng: String(point[1]), department, radius_m: "100" });
+      const [duplicateCheck, nearbyCheck] = await Promise.allSettled([
+        api<{ matches: Ticket[] }>("/api/tickets/check-duplicates", {
+          method: "POST", body: JSON.stringify({ latitude: point[0], longitude: point[1], category, radius_m: 50 }),
+        }),
+        api<Ticket[]>(`/api/tickets/nearby?${nearbySearch}`),
+      ]);
+      if (duplicateCheck.status === "rejected") throw duplicateCheck.reason;
       if (activeLocation.current?.[0] !== point[0] || activeLocation.current?.[1] !== point[1]) return;
-      setMatches(result.matches); setChecked(true); setCheckedLocation(point); setAllowDuplicate(false);
+      setMatches(duplicateCheck.value.matches);
+      setNearbyDepartmentMatches(nearbyCheck.status === "fulfilled" ? nearbyCheck.value : []);
+      setChecked(true); setCheckedLocation(point); setAllowDuplicate(false);
+      if (nearbyCheck.status === "rejected") setMessage("The 50m duplicate check passed, but the wider nearby warning could not load.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not check nearby reports.");
     } finally { setBusy(false); }
@@ -305,7 +319,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
       setTrackingCode(ticket.tracking_code);
       setSubmittedTicket(ticket);
       setNearbyTickets((current) => [ticket, ...current.filter((item) => item.id !== ticket.id)]);
-      setSummary(""); setPhoto(null); setPhotoFile(null); setPhotoOptimization(""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setStep(3);
+      setSummary(""); setPhoto(null); setPhotoFile(null); setPhotoOptimization(""); setMatches([]); setNearbyDepartmentMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setStep(3);
       setMessage("Your report is in. Keep this tracking ID to follow its progress.");
       if (cameraInput.current) cameraInput.current.value = "";
       if (galleryInput.current) galleryInput.current.value = "";
@@ -348,13 +362,49 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
 
   async function shareReport() {
     if (!trackingCode) return;
-    const content = { title: "NagarDrishti civic report", text: `I reported a local issue. Tracking ID: ${trackingCode}`, url: window.location.origin };
+    const trackingLink = `${window.location.origin}/?track=${encodeURIComponent(trackingCode)}`;
+    const content = { title: "NagarDrishti civic report", text: `I reported a local issue. Tracking ID: ${trackingCode}`, url: trackingLink };
     if (navigator.share) {
       try { await navigator.share(content); } catch { /* User cancelled the native share sheet. */ }
     } else {
       await navigator.clipboard.writeText(`${content.text} ${content.url}`);
       setMessage("Report details copied so you can share them.");
     }
+  }
+
+  function shareOnWhatsApp() {
+    if (!trackingCode) return;
+    const trackingLink = `${window.location.origin}/?track=${encodeURIComponent(trackingCode)}`;
+    const message = `I reported a civic issue on NagarDrishti. Tracking ID: ${trackingCode}. Track it here: ${trackingLink}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
+  }
+
+  function startNewReport() {
+    setTrackingCode(null);
+    setSubmittedTicket(null);
+    setStep(1);
+    setPhoto(null);
+    setPhotoFile(null);
+    setPhotoOptimization("");
+    setSummary("");
+    setCategory("pothole");
+    setDepartment(departmentForCategory("pothole"));
+    setDepartmentManuallySelected(false);
+    setSeverity("medium");
+    setWard(address?.locality || "");
+    setDistrict(address?.district || "");
+    setState(address?.state || "");
+    setPinCode(address?.pin_code || "");
+    setLocalityEdited(false);
+    setMatches([]);
+    setNearbyDepartmentMatches([]);
+    setChecked(false);
+    setCheckedLocation(null);
+    setAllowDuplicate(false);
+    setVoiceActive(false);
+    setMessage("");
+    if (cameraInput.current) cameraInput.current.value = "";
+    if (galleryInput.current) galleryInput.current.value = "";
   }
 
   async function copyTrackingCode() {
@@ -409,9 +459,13 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
               <button type="button" onClick={() => onTrackStatus(trackingCode)} className="tap-target rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">Track status</button>
               <button type="button" onClick={() => void exportCard()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share / copy card</button>
               <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
+              <button type="button" onClick={shareOnWhatsApp} className="tap-target col-span-2 rounded-xl border border-emerald-700 px-3 text-sm font-bold text-emerald-900">Share on WhatsApp</button>
             </div>
-            {submittedTicket?.email_dispatched ? <p role="status" className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✓ Dispatched to department office via email</p> : submittedTicket && <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>}
-            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setPhotoFile(null); setPhotoOptimization(""); setSummary(""); setWard(address?.locality || ""); setDistrict(address?.district || ""); setState(address?.state || ""); setPinCode(address?.pin_code || ""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
+            {submittedTicket && <>
+              {submittedTicket.email_dispatched && <p role="status" className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✓ Email dispatch queued for the department office</p>}
+              <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>
+            </>}
+            <button type="button" onClick={startNewReport} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
           </div> : <>
             <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
               {[
@@ -454,12 +508,12 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                 <input value={pinCode} onChange={(event) => setPinCode(event.target.value)} maxLength={20} inputMode="numeric" placeholder="PIN code not found — enter if known" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
               </label>
               <label className="block text-sm font-semibold">Issue category
-                <select value={category} onChange={(event) => { const nextCategory = event.target.value as Category; setCategory(nextCategory); if (!departmentManuallySelected) setDepartment(departmentForCategory(nextCategory)); setChecked(false); setCheckedLocation(null); setMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                <select value={category} onChange={(event) => { const nextCategory = event.target.value as Category; setCategory(nextCategory); if (!departmentManuallySelected) setDepartment(departmentForCategory(nextCategory)); setChecked(false); setCheckedLocation(null); setMatches([]); setNearbyDepartmentMatches([]); setAllowDuplicate(false); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
                   {categories.map((item) => <option key={item} value={item}>{categoryLabel(item)}</option>)}
                 </select>
               </label>
               <label className="block text-sm font-semibold">Send to Department
-                <select value={department} onChange={(event) => { setDepartment(event.target.value as Department); setDepartmentManuallySelected(true); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                <select value={department} onChange={(event) => { setDepartment(event.target.value as Department); setDepartmentManuallySelected(true); setChecked(false); setCheckedLocation(null); setNearbyDepartmentMatches([]); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
                   {DEPARTMENTS.map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
@@ -470,7 +524,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                 <button type="button" onClick={recordVoice} aria-pressed={voiceActive} className={`tap-target w-full rounded-xl border px-3 text-sm font-bold ${voiceActive ? "border-rose-700 bg-rose-50 text-rose-800" : "border-slate-200 text-ink hover:bg-sand"}`}>
                   {voiceActive ? <><span className="mr-1 inline-block h-2 w-2 animate-pulse rounded-full bg-rose-700" /> Listening…</> : "🎙 Add voice note"}
                 </button>
-                <button type="button" onClick={classifyPhoto} disabled={!photo || busy} className="tap-target w-full rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink hover:bg-sand">{busy ? "Tagging…" : "✨ Tag from photo"}</button>
+                <button type="button" onClick={() => void classifyPhoto()} disabled={!photo || busy} className="tap-target w-full rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink hover:bg-sand">{busy ? "Tagging…" : "✨ Tag from photo"}</button>
               </div>
               <p className="text-[11px] text-slate-500">Voice text is editable above. If voice is unavailable, type your note.</p>
               <div className="flex items-center justify-between gap-2 rounded-xl bg-sand p-3">
@@ -481,9 +535,12 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
             </div>}
 
             {step === 3 && <div className="space-y-3">
-              <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">{[ward || "Locality not set", district, state, pinCode ? `PIN ${pinCode}` : ""].filter(Boolean).join(" · ")}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full border border-leaf/20 bg-white px-3 py-1 text-xs font-bold text-leaf">{department}</span>{locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" && <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">{locality}</span>}</div></div>
+              <div className="flex gap-3 rounded-xl bg-sand p-3 text-sm">
+                {photo && <img src={photo} alt="Optimized issue photo for review" className="h-20 w-20 shrink-0 rounded-lg object-cover" />}
+                <div className="min-w-0"><p><span className="font-bold">{categoryLabel(category)}</span> <span className="text-xs font-semibold text-slate-600">· {severity} severity</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}</p><p className="mt-1 text-xs text-slate-600">{[ward || "Locality not set", district, state, pinCode ? `PIN ${pinCode}` : ""].filter(Boolean).join(" · ")}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full border border-leaf/20 bg-white px-3 py-1 text-xs font-bold text-leaf">{department}</span>{locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" && <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">{locality}</span>}</div></div>
+              </div>
               <label className="block text-sm font-semibold">Send to Department
-                <select value={department} onChange={(event) => { setDepartment(event.target.value as Department); setDepartmentManuallySelected(true); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                <select value={department} onChange={(event) => { setDepartment(event.target.value as Department); setDepartmentManuallySelected(true); setChecked(false); setCheckedLocation(null); setNearbyDepartmentMatches([]); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
                   {DEPARTMENTS.map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
@@ -499,6 +556,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                 </div>;
               })()}
               {checked && matches.length === 0 && <p className="rounded-xl bg-mint p-3 text-sm font-semibold text-leaf">No matching reports within 50m. You can submit a new ticket.</p>}
+              {checked && matches.length === 0 && nearbyDepartmentMatches.length > 0 && <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">An open {department} report is nearby ({Math.round(nearbyDepartmentMatches[0].distance_m ?? 0)}m away). Review the map before submitting another report.</p>}
               {allowDuplicate && matches.length > 0 && <p className="text-xs font-semibold text-slate-700">You chose to continue with a separate report.</p>}
               <button type="submit" disabled={busy} className="tap-target w-full rounded-xl bg-leaf px-4 text-sm font-bold text-white shadow-sm hover:bg-[#20563e]">{busy ? "Sending report…" : "Submit civic report"}</button>
             </div>}
