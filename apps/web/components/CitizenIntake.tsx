@@ -359,7 +359,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
             <h3 className="mt-2 text-lg font-bold">Your tracking ID</h3>
             <p className="mt-3 rounded-xl bg-mint px-4 py-3 font-mono text-lg font-bold text-leaf">{trackingCode}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <span className="rounded-full border border-leaf/20 bg-mint px-3 py-1.5 text-xs font-bold text-leaf">{submittedTicket?.department ?? department}</span>
+              <span className="rounded-full border border-leaf/20 bg-mint px-3 py-1.5 text-xs font-bold text-leaf">Routed to: {submittedTicket?.department ?? department}</span>
               {(submittedTicket?.jurisdiction_label || (locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" ? locality : "")) && <span className="rounded-full border border-slate-200 bg-sand px-3 py-1.5 text-xs font-semibold text-slate-700">{submittedTicket?.jurisdiction_label || locality}</span>}
             </div>
             <p className="mt-3 text-sm text-slate-600">Save this number to follow your report and share the card with neighbors.</p>
@@ -370,7 +370,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
             </div>
             {submittedTicket?.email_dispatched ? <p role="status" className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✓ Dispatched to department office via email</p> : submittedTicket && <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>}
-            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Report another issue</button>
+            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setWard(""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
           </div> : <>
             <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
               {[
@@ -429,6 +429,11 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
 
             {step === 3 && <div className="space-y-3">
               <div className="rounded-xl bg-sand p-3 text-sm"><span className="font-bold">{categoryLabel(category)}</span>{summary.trim() && <span className="text-slate-600"> · {summary.trim()}</span>}<p className="mt-1 text-xs text-slate-600">{ward || locality || "Locality not set"}{location && ` · ${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}</p><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full border border-leaf/20 bg-white px-3 py-1 text-xs font-bold text-leaf">{department}</span>{locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" && <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">{locality}</span>}</div></div>
+              <label className="block text-sm font-semibold">Send to Department
+                <select value={department} onChange={(event) => { setDepartment(event.target.value as Department); setDepartmentManuallySelected(true); }} className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-normal outline-none focus:border-leaf">
+                  {DEPARTMENTS.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
               <button type="button" onClick={findMatches} disabled={busy} className="tap-target w-full rounded-xl border border-leaf px-4 text-sm font-bold text-leaf hover:bg-mint">{busy ? "Checking nearby…" : "Check reports within 50m"}</button>
               {busy && !checked && <div aria-label="Checking reports" className="animate-pulse space-y-2 rounded-2xl bg-sand p-4"><div className="h-3 w-2/3 rounded bg-slate-200" /><div className="h-3 w-full rounded bg-slate-200" /><div className="h-9 w-1/2 rounded bg-slate-200" /></div>}
               {matches.length > 0 && (() => {
