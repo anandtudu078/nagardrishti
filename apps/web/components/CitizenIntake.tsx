@@ -369,7 +369,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, lo
               <button type="button" onClick={() => void exportCard()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share / copy card</button>
               <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
             </div>
-            {submittedTicket && <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>}
+            {submittedTicket?.email_dispatched ? <p role="status" className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✓ Dispatched to department office via email</p> : submittedTicket && <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>}
             <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Report another issue</button>
           </div> : <>
             <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">

@@ -19,7 +19,7 @@ Without Supabase configuration, the API reports ticket services as unavailable a
 
 ## Database setup
 
-Apply all SQL files in `supabase/migrations` to your Supabase project's SQL Editor in numeric order. They enable PostGIS, store coordinates as `GEOGRAPHY(POINT, 4326)`, create the GIST index and nearby-ticket RPC, enforce proof photos on resolved tickets, and add department and jurisdiction metadata to new and existing tickets. API requests perform the default duplicate lookup within 50 meters.
+Apply all SQL files in `supabase/migrations` to your Supabase project's SQL Editor in numeric order. They enable PostGIS, store coordinates as `GEOGRAPHY(POINT, 4326)`, create the GIST index and nearby-ticket RPC, enforce proof photos on resolved tickets, and add department/jurisdiction metadata plus the department contact directory. API requests perform the default duplicate lookup within 50 meters.
 
 No demo tickets are seeded. Use the citizen intake or the API to create real reports after configuring Supabase.
 
@@ -36,7 +36,7 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `apps/api/.env` for ticket storage, and set a private `ADMIN_PASSCODE` for the Admin dashboard and protected status/escalation actions; `GEMINI_API_KEY` is optional. Then start the API:
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `apps/api/.env` for ticket storage, and set a private `ADMIN_PASSCODE` for the Admin dashboard and protected status/escalation actions; `GEMINI_API_KEY` is optional. Email dispatch is optional and requires `RESEND_API_KEY`, a verified `RESEND_FROM_EMAIL`, and `FRONTEND_URL`. Then start the API:
 
 ```powershell
 python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
@@ -74,12 +74,13 @@ Import the repository into Vercel and set the project Root Directory to `apps/we
 
 ### Render (API)
 
-Create a Python web service with Root Directory `apps/api`, Build Command `pip install -r requirements.txt`, and Start Command `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, a private `ADMIN_PASSCODE`, `GEMINI_API_KEY` (optional), and `WEB_ORIGIN` set to the deployed Vercel origin. Keep the Supabase service-role key and admin passcode only in Render's secret environment settings, never in the browser app or repository.
+Create a Python web service with Root Directory `apps/api`, Build Command `pip install -r requirements.txt`, and Start Command `uvicorn main:app --host 0.0.0.0 --port $PORT`. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, a private `ADMIN_PASSCODE`, `GEMINI_API_KEY` (optional), and `WEB_ORIGIN` set to the deployed Vercel origin. For email dispatch, also set `RESEND_API_KEY`, `RESEND_FROM_EMAIL` to a sender verified by Resend, and `FRONTEND_URL` to the deployed web origin. Keep all service keys and passcodes only in Render's secret environment settings, never in the browser app or repository.
 
 ### Operational notes
 
 - `POST /api/escalations/run` creates a JSON follow-up packet and marks pending tickets older than seven days as escalated. Schedule this endpoint with a trusted scheduler if automatic production runs are needed; it is also available from the admin workspace.
 - Admin passcodes are verified by `POST /api/admin/verify`; protected status and escalation requests use `X-Admin-Passcode`. Ticket creation is limited to five requests per minute per client IP and tracking lookups to 30; image uploads must be JPEG, PNG, or WebP and no larger than 5 MB.
+- Optional Resend dispatch looks up an exact case-insensitive jurisdiction/department match in `public.department_contacts`; populate that table with each office's `jurisdiction_label`, `department`, and `contact_email`. Ticket creation succeeds even when the contact is missing or Resend is unavailable, and returns `email_dispatched` so the citizen can use the formal-letter/email-draft fallback.
 - `GET /api/tickets` accepts `lat`, `lng`, `radius_m`, `department`, and `jurisdiction` to scope reports by map area, department, or a substring of the reverse-geocoded area label; citizen view uses 5km and admin view uses 10km. Duplicate checks continue to use a 50m default radius.
 - Browser geolocation requires permission and a secure context (localhost or HTTPS). Nominatim is a public community service; keep lookup traffic modest and follow the OpenStreetMap usage policy.
 - Configure Supabase storage and access policies before using inline image data for sustained production traffic; data URLs are suitable for local testing, not long-term media storage.

@@ -39,6 +39,7 @@ export type Ticket = {
   created_at: string;
   escalated_at: string | null;
   resolved_at: string | null;
+  email_dispatched?: boolean;
   distance_m?: number;
 };
 

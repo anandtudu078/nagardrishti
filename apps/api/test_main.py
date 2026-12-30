@@ -116,6 +116,38 @@ class InsertSupabase:
         return self.query
 
 
+class DepartmentContactTable:
+    def __init__(self, rows):
+        self.rows = rows
+        self.filters = {}
+
+    def select(self, fields):
+        return self
+
+    def ilike(self, field, value):
+        self.filters[field] = value
+        return self
+
+    def execute(self):
+        rows = [
+            row for row in self.rows
+            if all(str(row.get(field, "")).casefold() == value.casefold() for field, value in self.filters.items())
+        ]
+        return SimpleNamespace(data=rows)
+
+
+class DispatchSupabase:
+    def __init__(self, contacts):
+        self.ticket_query = InsertTable()
+        self.contact_query = DepartmentContactTable(contacts)
+
+    def table(self, name):
+        if name == "tickets":
+            return self.ticket_query
+        assert name == "department_contacts"
+        return self.contact_query
+
+
 def test_ticket_endpoints_require_supabase(monkeypatch):
     monkeypatch.setattr(main, "supabase", None)
 
@@ -204,6 +236,92 @@ def test_create_ticket_accepts_department_override(monkeypatch):
 
     assert response.status_code == 201
     assert database.query.values["department"] == "General Civic Desk"
+
+
+def test_ticket_creation_reports_email_dispatch_false_without_resend_configuration(monkeypatch):
+    monkeypatch.setattr(main, "supabase", InsertSupabase())
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("RESEND_FROM_EMAIL", raising=False)
+
+    response = client.post("/api/tickets", json={
+        "category": "other", "summary": "A civic issue to inspect", "ward": "Local area",
+        "jurisdiction_label": "Example City, Region, Country", "latitude": 10.0, "longitude": 20.0,
+        "photo_url": "https://example.test/issue.jpg",
+    }, headers={"X-Forwarded-For": "198.51.100.61"})
+
+    assert response.status_code == 201
+    assert response.json()["email_dispatched"] is False
+
+
+def test_ticket_creation_dispatches_email_to_case_insensitive_department_contact(monkeypatch):
+    database = DispatchSupabase([{
+        "jurisdiction_label": "example city, REGION, country",
+        "department": "roads & infrastructure",
+        "contact_email": "roads@example.test",
+    }])
+    monkeypatch.setattr(main, "supabase", database)
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "NagarDrishti <reports@example.test>")
+    monkeypatch.setenv("FRONTEND_URL", "https://civic.example.test/")
+    sent = []
+
+    def send_email(url, *, headers, json, timeout):
+        sent.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(main, "httpx", SimpleNamespace(post=send_email), raising=False)
+    response = client.post("/api/tickets", json={
+        "category": "pothole", "summary": "Broken road near the market", "ward": "Central",
+        "department": "Roads & Infrastructure", "jurisdiction_label": "Example City, Region, Country",
+        "latitude": 10.25, "longitude": 20.75, "photo_url": "https://example.test/evidence.jpg",
+    }, headers={"X-Forwarded-For": "198.51.100.62"})
+
+    assert response.status_code == 201
+    ticket = response.json()
+    assert ticket["email_dispatched"] is True
+    assert database.contact_query.filters == {
+        "jurisdiction_label": "Example City, Region, Country",
+        "department": "Roads & Infrastructure",
+    }
+    assert len(sent) == 1
+    message = sent[0]["json"]
+    assert sent[0]["url"] == "https://api.resend.com/emails"
+    assert sent[0]["headers"]["Authorization"] == "Bearer test-resend-key"
+    assert message["to"] == ["roads@example.test"]
+    assert ticket["tracking_code"] in message["text"]
+    assert "Roads & Infrastructure" in message["text"]
+    assert "Example City, Region, Country" in message["text"]
+    assert "Broken road near the market" in message["text"]
+    assert "10.25, 20.75" in message["text"]
+    assert "https://www.google.com/maps/search/?api=1&query=10.25%2C20.75" in message["text"]
+    assert "https://example.test/evidence.jpg" in message["text"]
+    assert f"https://civic.example.test/?track={ticket['tracking_code']}" in message["text"]
+    assert message["html"]
+
+
+@pytest.mark.parametrize("resend_failure", [False, True])
+def test_ticket_creation_still_succeeds_when_contact_or_email_dispatch_fails(monkeypatch, resend_failure):
+    contacts = [] if not resend_failure else [{
+        "jurisdiction_label": "Example City, Region, Country",
+        "department": "General Civic Desk",
+        "contact_email": "general@example.test",
+    }]
+    monkeypatch.setattr(main, "supabase", DispatchSupabase(contacts))
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "reports@example.test")
+
+    def send_email(*args, **kwargs):
+        raise RuntimeError("Resend unavailable")
+
+    monkeypatch.setattr(main, "httpx", SimpleNamespace(post=send_email), raising=False)
+    response = client.post("/api/tickets", json={
+        "category": "other", "summary": "A civic issue to inspect", "ward": "Local area",
+        "jurisdiction_label": "Example City, Region, Country", "latitude": 10.0, "longitude": 20.0,
+        "photo_url": "https://example.test/issue.jpg",
+    }, headers={"X-Forwarded-For": "198.51.100.63" if not resend_failure else "198.51.100.64"})
+
+    assert response.status_code == 201
+    assert response.json()["email_dispatched"] is False
 
 
 def test_ticket_list_filters_by_department_and_jurisdiction(monkeypatch):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import json
 import logging
 import math
@@ -9,7 +10,9 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
+from urllib.parse import quote
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -243,6 +246,83 @@ def _make_tracking_code() -> str:
     return f"ND-{secrets.token_hex(4).upper()}"
 
 
+def _dispatch_ticket_email(ticket: dict[str, Any]) -> bool:
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    from_email = os.getenv("RESEND_FROM_EMAIL", "").strip()
+    jurisdiction = str(ticket.get("jurisdiction_label") or "").strip()
+    department = str(ticket.get("department") or "").strip()
+    if not api_key or not from_email or not jurisdiction or not department:
+        return False
+
+    try:
+        result = _require_supabase().table("department_contacts").select(
+            "jurisdiction_label,department,contact_email"
+        ).ilike("jurisdiction_label", jurisdiction).ilike("department", department).execute()
+        contact = next((
+            row for row in (result.data or [])
+            if str(row.get("jurisdiction_label") or "").casefold() == jurisdiction.casefold()
+            and str(row.get("department") or "").casefold() == department.casefold()
+            and str(row.get("contact_email") or "").strip()
+        ), None)
+        if not contact:
+            return False
+
+        latitude = ticket["latitude"]
+        longitude = ticket["longitude"]
+        tracking_code = str(ticket["tracking_code"])
+        frontend_url = (os.getenv("FRONTEND_URL") or os.getenv("WEB_ORIGIN") or "http://localhost:3000").strip().rstrip("/")
+        tracking_url = f"{frontend_url}/?track={quote(tracking_code)}"
+        maps_query = quote(f"{latitude},{longitude}")
+        maps_url = f"https://www.google.com/maps/search/?api=1&query={maps_query}"
+        photo_url = str(ticket.get("photo_url") or "Not provided")
+        summary = str(ticket.get("summary") or "Civic issue reported")
+        category = str(ticket.get("category") or "other")
+        jurisdiction = str(ticket.get("jurisdiction_label") or "Not specified")
+        coordinates = f"{latitude}, {longitude}"
+
+        text = "\n".join([
+            f"New civic complaint: {tracking_code}",
+            f"Department: {department}",
+            f"Jurisdiction: {jurisdiction}",
+            f"AI category: {category}",
+            f"AI summary: {summary}",
+            f"Exact coordinates (latitude, longitude): {coordinates}",
+            f"Google Maps: {maps_url}",
+            f"Evidence photo: {photo_url}",
+            f"Track complaint: {tracking_url}",
+        ])
+        html_body = "".join([
+            f"<h2>New civic complaint: {html.escape(tracking_code)}</h2>",
+            "<ul>",
+            f"<li><strong>Department:</strong> {html.escape(department)}</li>",
+            f"<li><strong>Jurisdiction:</strong> {html.escape(jurisdiction)}</li>",
+            f"<li><strong>AI category:</strong> {html.escape(category)}</li>",
+            f"<li><strong>AI summary:</strong> {html.escape(summary)}</li>",
+            f"<li><strong>Exact coordinates (latitude, longitude):</strong> {html.escape(coordinates)}</li>",
+            f'<li><strong>Google Maps:</strong> <a href="{html.escape(maps_url, quote=True)}">Open location</a></li>',
+            f'<li><strong>Evidence photo:</strong> <a href="{html.escape(photo_url, quote=True)}">View evidence</a></li>',
+            f'<li><strong>Track complaint:</strong> <a href="{html.escape(tracking_url, quote=True)}">{html.escape(tracking_url)}</a></li>',
+            "</ul>",
+        ])
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "from": from_email,
+                "to": [str(contact["contact_email"]).strip()],
+                "subject": f"New civic complaint {tracking_code} — {department}",
+                "html": html_body,
+                "text": text,
+            },
+            timeout=8.0,
+        )
+        response.raise_for_status()
+        return True
+    except Exception:
+        logger.exception("Department email dispatch failed for ticket %s", ticket.get("tracking_code", "unknown"))
+        return False
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {
@@ -414,7 +494,9 @@ def create_ticket(request: Request, ticket_request: TicketCreate) -> dict[str, A
         result = _require_supabase().table("tickets").insert(values).execute()
         if not result.data:
             raise RuntimeError("Ticket insert returned no row")
-        return result.data[0]
+        saved_ticket = dict(result.data[0])
+        saved_ticket["email_dispatched"] = _dispatch_ticket_email(saved_ticket)
+        return saved_ticket
     except HTTPException:
         raise
     except Exception as exc:
