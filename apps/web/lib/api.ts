@@ -60,19 +60,43 @@ export class ApiError extends Error {
 }
 
 const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const DEFAULT_API_TIMEOUT_MS = 120_000;
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiBase}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-    cache: "no-store",
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    const detail = payload?.detail;
-    throw new ApiError(typeof detail === "string" ? detail : "The civic service could not complete this request.", response.status);
+  const timeoutController = new AbortController();
+  const callerSignal = init?.signal;
+  const abortForCaller = () => timeoutController.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) abortForCaller();
+  else callerSignal?.addEventListener("abort", abortForCaller, { once: true });
+  const timeout = setTimeout(() => timeoutController.abort(), DEFAULT_API_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${apiBase}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init?.headers },
+      cache: "no-store",
+      signal: timeoutController.signal,
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = payload?.detail;
+      const message = typeof detail === "string"
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((item) => typeof item?.msg === "string" ? item.msg : "").filter(Boolean).join("; ")
+          : "";
+      throw new ApiError(message || "The civic service could not complete this request.", response.status);
+    }
+    return payload as T;
+  } catch (error) {
+    if (timeoutController.signal.aborted && !callerSignal?.aborted) {
+      throw new ApiError("The civic service took too long to respond. Please retry.", 408);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    callerSignal?.removeEventListener("abort", abortForCaller);
   }
-  return payload as T;
 }
 
 export function statusLabel(status: TicketStatus): string {

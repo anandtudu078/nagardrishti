@@ -109,9 +109,9 @@ export default function Home() {
         .catch((error: unknown) => {
           if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
           console.error(`Reverse geocoding failed for ${location[0]}, ${location[1]}:`, error);
-          const fallback = coordinateLocationFallback(location);
+          const fallback = coordinateLocationFallback();
           setAddress(fallback);
-          setLocality(fallback.jurisdiction_label);
+          setLocality("Locality unavailable");
         });
     }, GEOCODE_DEBOUNCE_MS);
     return () => {

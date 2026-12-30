@@ -8,6 +8,8 @@ import math
 import os
 import re
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from urllib.parse import quote
@@ -48,15 +50,20 @@ DEPARTMENT_BY_CATEGORY: dict[Category, Department] = {
     "other": "District Collectorate / DC Office (General Grievance)",
 }
 TICKET_FIELDS = (
-    "id,tracking_code,category,summary,ward,district,state,pin_code,department,jurisdiction_label,status,latitude,longitude,photo_url,"
+    "id,tracking_code,category,summary,ward,department,jurisdiction_label,status,latitude,longitude,photo_url,"
     "resolution_photo_url,upvote_count,created_at,escalated_at,resolved_at"
 )
 TRACKING_FIELDS = (
-    "tracking_code,category,summary,ward,district,state,pin_code,department,jurisdiction_label,status,photo_url,resolution_photo_url,"
+    "tracking_code,category,summary,ward,department,jurisdiction_label,status,photo_url,resolution_photo_url,"
     "latitude,longitude,created_at,updated_at"
 )
 logger = logging.getLogger(__name__)
 NOMINATIM_USER_AGENT = "NagarDrishti/1.0 (+https://nagardrishti-blond.vercel.app)"
+NOMINATIM_CACHE_TTL_SECONDS = 60
+NOMINATIM_MIN_INTERVAL_SECONDS = 1.0
+_reverse_geocode_cache: dict[tuple[float, float], tuple[float, dict[str, str]]] = {}
+_nominatim_lock = threading.Lock()
+_last_nominatim_request = 0.0
 MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_IMAGE_DATA_URL_LENGTH = 7_000_000
 ALLOWED_IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -355,48 +362,72 @@ def reverse_geocode(
     lat: float = Query(ge=-90, le=90),
     lng: float = Query(ge=-180, le=180),
 ) -> dict[str, str]:
-    try:
-        response = httpx.get(
-            "https://nominatim.openstreetmap.org/reverse",
-            params={"format": "jsonv2", "addressdetails": 1, "lat": lat, "lon": lng},
-            headers={"User-Agent": NOMINATIM_USER_AGENT, "Accept-Language": "en"},
-            timeout=8.0,
+    global _last_nominatim_request
+    cache_key = (round(lat, 5), round(lng, 5))
+
+    with _nominatim_lock:
+        now = time.monotonic()
+        cached = _reverse_geocode_cache.get(cache_key)
+        if cached and cached[0] > now:
+            return dict(cached[1])
+        if cached:
+            _reverse_geocode_cache.pop(cache_key, None)
+
+        wait_seconds = NOMINATIM_MIN_INTERVAL_SECONDS - (now - _last_nominatim_request)
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+        _last_nominatim_request = time.monotonic()
+
+        try:
+            response = httpx.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"format": "jsonv2", "addressdetails": 1, "lat": lat, "lon": lng},
+                headers={"User-Agent": NOMINATIM_USER_AGENT, "Accept-Language": "en"},
+                timeout=8.0,
+            )
+            response.raise_for_status()
+            result = response.json()
+        except Exception as exc:
+            logger.exception("Nominatim reverse geocoding failed")
+            raise HTTPException(status_code=502, detail="Location lookup is temporarily unavailable") from exc
+
+        if not isinstance(result, dict):
+            raise HTTPException(status_code=502, detail="Location lookup returned an invalid response")
+        raw_address = result.get("address")
+        address = raw_address if isinstance(raw_address, dict) else {}
+
+        def first_address_value(*keys: str) -> str:
+            return next((str(address[key]).strip() for key in keys if address.get(key)), "")
+
+        locality = first_address_value(
+            "suburb", "neighbourhood", "city_district", "quarter", "hamlet", "town", "village", "city", "municipality",
         )
-        response.raise_for_status()
-        result = response.json()
-    except Exception as exc:
-        logger.exception("Nominatim reverse geocoding failed")
-        raise HTTPException(status_code=502, detail="Location lookup is temporarily unavailable") from exc
+        city = first_address_value("city", "town", "municipality", "village")
+        district = first_address_value("county", "state_district")
+        state = first_address_value("state")
+        pin_code = first_address_value("postcode")
+        country = first_address_value("country")
+        jurisdiction_parts: list[str] = []
+        for part in (locality, city, district, state, country):
+            if part and part.casefold() not in {existing.casefold() for existing in jurisdiction_parts}:
+                jurisdiction_parts.append(part)
+        jurisdiction_label = ", ".join(jurisdiction_parts) or str(result.get("display_name") or "")
+        address_result = {
+            "locality": locality,
+            "district": district,
+            "state": state,
+            "pin_code": pin_code,
+            "jurisdiction_label": jurisdiction_label[:200],
+        }
 
-    if not isinstance(result, dict):
-        raise HTTPException(status_code=502, detail="Location lookup returned an invalid response")
-    raw_address = result.get("address")
-    address = raw_address if isinstance(raw_address, dict) else {}
-
-    def first_address_value(*keys: str) -> str:
-        return next((str(address[key]).strip() for key in keys if address.get(key)), "")
-
-    locality = first_address_value(
-        "suburb", "neighbourhood", "city_district", "quarter", "hamlet", "town", "village", "city", "municipality",
-    )
-    city = first_address_value("city", "town", "municipality", "village")
-    district = first_address_value("county", "state_district")
-    state = first_address_value("state")
-    pin_code = first_address_value("postcode")
-    country = first_address_value("country")
-    jurisdiction_parts: list[str] = []
-    for part in (locality, city, district, state, country):
-        if part and part.casefold() not in {existing.casefold() for existing in jurisdiction_parts}:
-            jurisdiction_parts.append(part)
-    jurisdiction_label = ", ".join(jurisdiction_parts) or str(result.get("display_name") or "")
-
-    return {
-        "locality": locality,
-        "district": district,
-        "state": state,
-        "pin_code": pin_code,
-        "jurisdiction_label": jurisdiction_label[:200],
-    }
+        now = time.monotonic()
+        for expired_key, (expires_at, _) in list(_reverse_geocode_cache.items()):
+            if expires_at <= now:
+                _reverse_geocode_cache.pop(expired_key, None)
+        if len(_reverse_geocode_cache) >= 512:
+            _reverse_geocode_cache.pop(next(iter(_reverse_geocode_cache)))
+        _reverse_geocode_cache[cache_key] = (now + NOMINATIM_CACHE_TTL_SECONDS, address_result)
+        return dict(address_result)
 
 
 @app.post("/api/admin/verify")
@@ -546,14 +577,22 @@ def check_duplicates(request: DuplicateCheck) -> dict[str, Any]:
 def create_ticket(request: Request, ticket_request: TicketCreate) -> dict[str, Any]:
     _validate_image_reference(ticket_request.photo_url)
     tracking_code = _make_tracking_code()
+    address_details: list[str] = []
+    if ticket_request.district and ticket_request.district.strip():
+        address_details.append(f"District: {ticket_request.district.strip()}")
+    if ticket_request.state and ticket_request.state.strip():
+        address_details.append(f"State: {ticket_request.state.strip()}")
+    pin_code = (ticket_request.pin_code or "").strip()
+    if pin_code:
+        address_details.append(f"PIN: {pin_code}")
+    summary = ticket_request.summary.strip()
+    if address_details:
+        summary = f"{summary} [Address: {'; '.join(address_details)}]"
     values = {
         "tracking_code": tracking_code,
         "category": ticket_request.category,
-        "summary": ticket_request.summary.strip(),
+        "summary": summary,
         "ward": ticket_request.ward.strip(),
-        "district": (ticket_request.district or "").strip() or None,
-        "state": (ticket_request.state or "").strip() or None,
-        "pin_code": (ticket_request.pin_code or "").strip() or None,
         "department": ticket_request.department or DEPARTMENT_BY_CATEGORY[ticket_request.category],
         "jurisdiction_label": (ticket_request.jurisdiction_label.strip() or None) if ticket_request.jurisdiction_label else None,
         "status": "pending",
@@ -566,12 +605,19 @@ def create_ticket(request: Request, ticket_request: TicketCreate) -> dict[str, A
         if not result.data:
             raise RuntimeError("Ticket insert returned no row")
         saved_ticket = dict(result.data[0])
+        saved_ticket["district"] = (ticket_request.district or "").strip() or None
+        saved_ticket["state"] = (ticket_request.state or "").strip() or None
+        saved_ticket["pin_code"] = pin_code or None
         saved_ticket["email_dispatched"] = _dispatch_ticket_email(saved_ticket)
         return saved_ticket
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not save this ticket") from exc
+        logger.exception("Ticket insert failed for tracking code %s", tracking_code)
+        detail = "Could not save this ticket. Please retry."
+        if not _is_strict_prod():
+            detail = f"Could not save this ticket: {exc}"
+        raise HTTPException(status_code=503, detail=detail) from exc
 
 
 @app.post("/api/tickets/{ticket_id}/upvote")

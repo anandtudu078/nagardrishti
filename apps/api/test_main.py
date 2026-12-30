@@ -183,7 +183,7 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
 def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(monkeypatch):
     ticket = {
         "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
-        "ward": "Central", "district": "Patna", "state": "Bihar", "pin_code": "800001",
+        "ward": "Central",
         "status": "resolved", "photo_url": "https://example.test/issue.jpg",
         "resolution_photo_url": "proof.jpg", "latitude": 25.6, "longitude": 85.1,
         "department": "PWD / Road Construction Department", "jurisdiction_label": "Central, Bihar, India",
@@ -200,6 +200,7 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
     assert "updated_at" in database.query.fields
     assert "department" in database.query.fields
     assert "jurisdiction_label" in database.query.fields
+    assert not {"district", "state", "pin_code"}.intersection(database.query.fields)
 
 
 def test_reverse_geocode_returns_indian_address_parts_and_jurisdiction(monkeypatch):
@@ -226,6 +227,8 @@ def test_reverse_geocode_returns_indian_address_parts_and_jurisdiction(monkeypat
         requested.append((url, params, headers, timeout))
         return NominatimResponse()
 
+    monkeypatch.setattr(main, "_reverse_geocode_cache", {})
+    monkeypatch.setattr(main, "_last_nominatim_request", 0.0)
     monkeypatch.setattr(main.httpx, "get", reverse_request)
     response = client.get("/api/location/reverse?lat=25.6123&lng=85.1234")
 
@@ -253,6 +256,8 @@ def test_reverse_geocode_returns_empty_optional_address_parts_when_missing(monke
         def json(self):
             return {"display_name": "India", "address": {"country": "India"}}
 
+    monkeypatch.setattr(main, "_reverse_geocode_cache", {})
+    monkeypatch.setattr(main, "_last_nominatim_request", 0.0)
     monkeypatch.setattr(main.httpx, "get", lambda *args, **kwargs: NominatimResponse())
     response = client.get("/api/location/reverse?lat=25.6123&lng=85.1234")
 
@@ -270,6 +275,8 @@ def test_reverse_geocode_builds_jurisdiction_from_city_district_and_state(monkey
         def json(self):
             return {"address": {"city": "Dhanbad", "state_district": "Dhanbad", "state": "Jharkhand"}}
 
+    monkeypatch.setattr(main, "_reverse_geocode_cache", {})
+    monkeypatch.setattr(main, "_last_nominatim_request", 0.0)
     monkeypatch.setattr(main.httpx, "get", lambda *args, **kwargs: NominatimResponse())
     response = client.get("/api/location/reverse?lat=23.7957&lng=86.4304")
 
@@ -278,6 +285,64 @@ def test_reverse_geocode_builds_jurisdiction_from_city_district_and_state(monkey
         "locality": "Dhanbad", "district": "Dhanbad", "state": "Jharkhand", "pin_code": "",
         "jurisdiction_label": "Dhanbad, Jharkhand",
     }
+
+
+def test_reverse_geocode_caches_rounded_coordinates(monkeypatch):
+    requested = []
+
+    class NominatimResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"address": {"suburb": "Bank More", "state": "Jharkhand"}}
+
+    def reverse_request(*args, **kwargs):
+        requested.append((args, kwargs))
+        return NominatimResponse()
+
+    monkeypatch.setattr(main, "_reverse_geocode_cache", {})
+    monkeypatch.setattr(main, "_last_nominatim_request", 0.0)
+    monkeypatch.setattr(main.httpx, "get", reverse_request)
+    first = client.get("/api/location/reverse?lat=23.795701&lng=86.430401")
+    second = client.get("/api/location/reverse?lat=23.795704&lng=86.430404")
+
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert len(requested) == 1
+
+
+def test_reverse_geocode_throttles_distinct_upstream_requests(monkeypatch):
+    requested = []
+    waits = []
+    clock = [100.0]
+
+    class NominatimResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"address": {"city": "Dhanbad", "state": "Jharkhand"}}
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock[0] += seconds
+
+    def reverse_request(*args, **kwargs):
+        requested.append((args, kwargs))
+        return NominatimResponse()
+
+    monkeypatch.setattr(main, "_reverse_geocode_cache", {})
+    monkeypatch.setattr(main, "_last_nominatim_request", 99.5)
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(main.time, "sleep", sleep)
+    monkeypatch.setattr(main.httpx, "get", reverse_request)
+    first = client.get("/api/location/reverse?lat=21.1&lng=85.1")
+    second = client.get("/api/location/reverse?lat=21.2&lng=85.2")
+
+    assert first.status_code == second.status_code == 200
+    assert len(requested) == 2
+    assert waits == pytest.approx([0.5, 1.0])
 
 
 @pytest.mark.parametrize(("category", "department"), [
@@ -302,6 +367,52 @@ def test_create_ticket_defaults_department_from_category_and_stores_jurisdiction
     assert response.status_code == 201
     assert database.query.values["department"] == department
     assert database.query.values["jurisdiction_label"] == "City, Region, Country"
+
+
+def test_create_ticket_avoids_optional_address_columns_in_insert(monkeypatch):
+    database = InsertSupabase()
+    monkeypatch.setattr(main, "supabase", database)
+
+    response = client.post("/api/tickets", json={
+        "category": "pothole", "summary": "A civic issue to inspect", "ward": "Central Ward",
+        "district": "Dhanbad", "state": "Jharkhand", "pin_code": "826001",
+        "latitude": 23.7957, "longitude": 86.4304, "photo_url": "https://example.test/issue.jpg",
+        "jurisdiction_label": "Bank More, Dhanbad, Jharkhand",
+    }, headers={"X-Forwarded-For": "198.51.100.91"})
+
+    assert response.status_code == 201
+    assert not {"district", "state", "pin_code"}.intersection(database.query.values)
+    assert database.query.values["ward"] == "Central Ward"
+    assert database.query.values["jurisdiction_label"] == "Bank More, Dhanbad, Jharkhand"
+    assert "District: Dhanbad" in database.query.values["summary"]
+    assert "State: Jharkhand" in database.query.values["summary"]
+    assert "PIN: 826001" in database.query.values["summary"]
+
+
+def test_create_ticket_returns_insert_failure_detail_outside_production(monkeypatch):
+    class FailedInsert:
+        def insert(self, values):
+            return self
+
+        def execute(self):
+            raise RuntimeError("database insert rejected")
+
+    class FailedInsertSupabase:
+        def table(self, name):
+            assert name == "tickets"
+            return FailedInsert()
+
+    monkeypatch.setattr(main, "supabase", FailedInsertSupabase())
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.delenv("STRICT_PROD", raising=False)
+
+    response = client.post("/api/tickets", json={
+        "category": "pothole", "summary": "A civic issue to inspect", "ward": "Local area",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
+    }, headers={"X-Forwarded-For": "198.51.100.92"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Could not save this ticket: database insert rejected"
 
 
 def test_create_ticket_accepts_department_override(monkeypatch):

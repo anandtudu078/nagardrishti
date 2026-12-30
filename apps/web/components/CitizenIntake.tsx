@@ -39,24 +39,50 @@ type WindowWithSpeech = Window & {
 };
 
 async function photoDataUrl(file: File): Promise<string> {
-  const source = await new Promise<string>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error("Could not read the selected photo."));
     reader.readAsDataURL(file);
   });
+}
+
+async function compressPhoto(file: File): Promise<File> {
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
     const element = new Image();
-    element.onload = () => resolve(element);
-    element.onerror = () => reject(new Error("Please choose a valid image."));
+    const source = URL.createObjectURL(file);
+    element.onload = () => { URL.revokeObjectURL(source); resolve(element); };
+    element.onerror = () => { URL.revokeObjectURL(source); reject(new Error("Please choose a valid image.")); };
     element.src = source;
   });
-  const scale = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
+  const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-  canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.76);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("This browser could not optimize the selected photo.");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+  const encode = (quality: number) => new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not optimize the selected photo.")), "image/jpeg", quality);
+  });
+  const targetBytes = 2 * 1024 * 1024;
+  const maxBytes = 5 * 1024 * 1024;
+  let blob: Blob | null = null;
+  for (const quality of [0.8, 0.65, 0.5]) {
+    blob = await encode(quality);
+    if (blob.size <= targetBytes || (quality === 0.5 && blob.size <= maxBytes)) break;
+  }
+  if (blob && blob.size > maxBytes) {
+    for (const quality of [0.4, 0.3, 0.2]) {
+      blob = await encode(quality);
+      if (blob.size <= maxBytes) break;
+    }
+  }
+  if (!blob || blob.size > maxBytes) throw new Error("This photo is still over 5 MB after optimization. Try a smaller image.");
+
+  const filename = `${file.name.replace(/\.[^.]+$/, "") || "civic-report"}.jpg`;
+  return new File([blob], filename, { type: "image/jpeg", lastModified: file.lastModified });
 }
 
 function voterKey(): string {
@@ -78,6 +104,8 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   const [state, setState] = useState("");
   const [pinCode, setPinCode] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoOptimization, setPhotoOptimization] = useState("");
   const [matches, setMatches] = useState<Ticket[]>([]);
   const [nearbyTickets, setNearbyTickets] = useState<Ticket[]>([]);
   const [nearbyLoading, setNearbyLoading] = useState(false);
@@ -145,12 +173,8 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
 
   useEffect(() => {
     if (!location || localityEdited) return;
-    if (locality === "Resolving locality…") setWard("");
-    else if (locality) {
-      const fallback = locality === "Locality unavailable" ? `${location[0].toFixed(5)}, ${location[1].toFixed(5)}` : locality;
-      setWard((address?.locality || fallback).slice(0, 80));
-    }
-  }, [address, locality, location, localityEdited]);
+    setWard((address?.locality || "").slice(0, 80));
+  }, [address, location, localityEdited]);
 
   useEffect(() => {
     setDistrict(address?.district || "");
@@ -179,9 +203,12 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   async function pickPhoto(file?: File) {
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type.toLowerCase())) return setMessage("Choose a JPEG, PNG, or WebP image.");
-    if (file.size > 5 * 1024 * 1024) return setMessage("Choose an image under 5 MB.");
     try {
-      setPhoto(await photoDataUrl(file));
+      const compressedFile = await compressPhoto(file);
+      const dataUrl = await photoDataUrl(compressedFile);
+      setPhotoFile(compressedFile);
+      setPhoto(dataUrl);
+      setPhotoOptimization(`Photo optimized (${(file.size / (1024 * 1024)).toFixed(2)} MB → ${Math.max(1, Math.round(compressedFile.size / 1024))} KB)`);
       setStep(2);
       setChecked(false);
       setMessage("");
@@ -262,7 +289,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const finalLocation = activeLocation.current;
-    if (!photo) return setMessage("Add an issue photo before submitting your report.");
+    if (!photo || !photoFile) return setMessage("Add an issue photo before submitting your report.");
     if (!finalLocation) return setMessage("Choose a location with GPS, search, or a map pin before submitting.");
     if (!ward.trim()) return setMessage("Enter a neighborhood or locality for this report.");
     if (!checked) return setMessage("Check for nearby reports before submitting.");
@@ -278,7 +305,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
       setTrackingCode(ticket.tracking_code);
       setSubmittedTicket(ticket);
       setNearbyTickets((current) => [ticket, ...current.filter((item) => item.id !== ticket.id)]);
-      setSummary(""); setPhoto(null); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setStep(3);
+      setSummary(""); setPhoto(null); setPhotoFile(null); setPhotoOptimization(""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setStep(3);
       setMessage("Your report is in. Keep this tracking ID to follow its progress.");
       if (cameraInput.current) cameraInput.current.value = "";
       if (galleryInput.current) galleryInput.current.value = "";
@@ -384,7 +411,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
               <button type="button" onClick={() => void shareReport()} className="tap-target rounded-xl border border-slate-200 px-3 text-sm font-bold text-ink">Share link</button>
             </div>
             {submittedTicket?.email_dispatched ? <p role="status" className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✓ Dispatched to department office via email</p> : submittedTicket && <div className="mt-3"><ComplaintDispatch ticket={submittedTicket} /></div>}
-            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setSummary(""); setWard(address?.locality || ""); setDistrict(address?.district || ""); setState(address?.state || ""); setPinCode(address?.pin_code || ""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
+            <button type="button" onClick={() => { setTrackingCode(null); setSubmittedTicket(null); setStep(1); setPhoto(null); setPhotoFile(null); setPhotoOptimization(""); setSummary(""); setWard(address?.locality || ""); setDistrict(address?.district || ""); setState(address?.state || ""); setPinCode(address?.pin_code || ""); setMatches([]); setChecked(false); setCheckedLocation(null); setAllowDuplicate(false); setDepartmentManuallySelected(false); setDepartment(departmentForCategory(category)); }} className="tap-target mt-3 w-full rounded-xl border border-slate-200 text-sm font-semibold">Submit another report</button>
           </div> : <>
             <ol aria-label="Report steps" className="grid grid-cols-3 gap-2">
               {[
@@ -398,21 +425,22 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
 
             {step === 1 && <div className="space-y-3">
               <div><h3 className="text-sm font-bold">Take a photo or choose one</h3><p className="mt-1 text-xs text-slate-600">A clear photo helps teams understand the issue. Required to submit.</p></div>
-              <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
-              <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void pickPhoto(event.target.files?.[0])} className="hidden" />
+              <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { void pickPhoto(event.target.files?.[0]); event.currentTarget.value = ""; }} className="hidden" />
+              <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void pickPhoto(event.target.files?.[0]); event.currentTarget.value = ""; }} className="hidden" />
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <button type="button" onClick={() => cameraInput.current?.click()} className="tap-target w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white">📷 Take photo</button>
                 <button type="button" onClick={() => galleryInput.current?.click()} className="tap-target w-full rounded-xl border border-leaf px-3 text-sm font-bold text-leaf">▧ Choose photo</button>
               </div>
-              {photo ? <img src={photo} alt="Selected civic issue" className="max-h-44 w-full rounded-xl object-cover" /> : <div className="grid min-h-28 place-items-center rounded-xl border border-dashed border-slate-300 bg-sand text-sm text-slate-500">Your issue photo preview appears here</div>}
+              {photo ? <><img src={photo} alt="Selected civic issue" className="max-h-44 w-full rounded-xl object-cover" />{photoOptimization && <p className="text-xs text-slate-500">{photoOptimization}</p>}</> : <div className="grid min-h-28 place-items-center rounded-xl border border-dashed border-slate-300 bg-sand text-sm text-slate-500">Your issue photo preview appears here</div>}
               <button type="button" disabled={!photo} onClick={() => setStep(2)} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white">Continue to location <span aria-hidden="true">→</span></button>
             </div>}
 
             {(step === 2 || (userAccuracy != null && userAccuracy > 5000)) && <LocationControls accuracy={userAccuracy} locality={locality || (location ? "Resolving locality…" : "Location not set")} locationError={locationError} locating={locating} onLocate={onLocate} onSelect={(point) => commitLocation(point, onSelect)} />}
 
             {step === 2 && <div className="space-y-3">
+              {photo && <div className="flex items-center gap-3 rounded-xl bg-sand p-2"><img src={photo} alt="Optimized civic issue" className="h-16 w-16 rounded-lg object-cover" /><p className="text-xs text-slate-600">{photoOptimization}</p></div>}
               <label className="block text-sm font-semibold">Ward / Locality
-                <input value={ward} onChange={(event) => { setLocalityEdited(true); setWard(event.target.value); }} required maxLength={80} placeholder="Enter a ward or locality" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
+                <input value={ward} onChange={(event) => { setLocalityEdited(true); setWard(event.target.value); }} required maxLength={80} placeholder="Enter ward, area, or landmark" className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 px-3 font-normal outline-none focus:border-leaf" />
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block text-sm font-semibold">District
@@ -448,7 +476,7 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
               <div className="flex items-center justify-between gap-2 rounded-xl bg-sand p-3">
                 <div><p className="text-sm font-bold">Pin the issue location</p><p className="mt-1 text-xs text-slate-600">Tap the map to place a pin, then drag it to the exact spot. GPS and search are also available above.</p></div>
               </div>
-              <p className="font-mono text-[11px] text-slate-600">{location ? `${location[0].toFixed(5)}, ${location[1].toFixed(5)}` : "No map pin selected"}</p>
+              {location && <p className="inline-flex max-w-full items-center gap-2 self-start rounded-full border border-slate-200 bg-sand px-3 py-1.5 text-[11px] text-slate-600"><span className="font-semibold">Coordinates</span><span className="font-mono">{location[0].toFixed(5)}, {location[1].toFixed(5)}</span></p>}
               <button type="button" onClick={() => setStep(3)} className="tap-target w-full rounded-xl bg-ink px-4 text-sm font-bold text-white">Continue to nearby check <span aria-hidden="true">→</span></button>
             </div>}
 

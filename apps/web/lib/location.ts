@@ -28,12 +28,11 @@ function ensureNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException("The request was aborted.", "AbortError");
 }
 
-export function coordinateLocationFallback([latitude, longitude]: Coordinate): ReverseGeocodeResult {
-  const label = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
-  return { locality: label, district: "", state: "", pin_code: "", jurisdiction_label: label };
+export function coordinateLocationFallback(): ReverseGeocodeResult {
+  return { locality: "", district: "", state: "", pin_code: "", jurisdiction_label: "" };
 }
 
-function normalizedReverseResult(payload: unknown, point: Coordinate): ReverseGeocodeResult {
+function normalizedReverseResult(payload: unknown): ReverseGeocodeResult {
   const result = payload && typeof payload === "object" ? payload as Partial<ReverseGeocodeResult> : {};
   const locality = typeof result.locality === "string" ? result.locality.trim() : "";
   const district = typeof result.district === "string" ? result.district.trim() : "";
@@ -43,13 +42,12 @@ function normalizedReverseResult(payload: unknown, point: Coordinate): ReverseGe
   const parts = [locality, district, state].filter((part, index, values) =>
     part && values.findIndex((value) => value.toLocaleLowerCase() === part.toLocaleLowerCase()) === index,
   );
-  const fallback = coordinateLocationFallback(point);
   return {
-    locality: locality || district || state || fallback.locality,
+    locality,
     district,
     state,
     pin_code: pinCode,
-    jurisdiction_label: providedLabel || parts.join(", ") || fallback.jurisdiction_label,
+    jurisdiction_label: providedLabel || parts.join(", "),
   };
 }
 
@@ -66,7 +64,6 @@ export function localityLabel(address?: Record<string, string>, fallback = ""): 
 
 export async function reverseGeocode([latitude, longitude]: Coordinate, signal?: AbortSignal): Promise<ReverseGeocodeResult> {
   ensureNotAborted(signal);
-  const point: Coordinate = [latitude, longitude];
   const cacheKey = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
   if (reverseCache.has(cacheKey)) return reverseCache.get(cacheKey)!;
   const params = new URLSearchParams({
@@ -77,19 +74,18 @@ export async function reverseGeocode([latitude, longitude]: Coordinate, signal?:
     try {
       const payload = await api<unknown>(`/api/location/reverse?${params}`, { signal });
       ensureNotAborted(signal);
-      const result = normalizedReverseResult(payload, point);
-      const coordinateFallback = coordinateLocationFallback(point).locality;
-      const hasAddress = result.locality !== coordinateFallback || result.jurisdiction_label !== coordinateFallback || result.district || result.state || result.pin_code;
+      const result = normalizedReverseResult(payload);
+      const hasAddress = result.locality || result.jurisdiction_label || result.district || result.state || result.pin_code;
       if (!hasAddress) throw new Error("Reverse geocoding returned no address details.");
       reverseCache.set(cacheKey, result);
       return result;
     } catch (error) {
       if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
       console.error(`Reverse geocoding attempt ${attempt}/2 failed for ${latitude}, ${longitude}:`, error);
-      if (attempt === 2) return coordinateLocationFallback(point);
+      if (attempt === 2) return coordinateLocationFallback();
     }
   }
-  return coordinateLocationFallback(point);
+  return coordinateLocationFallback();
 }
 
 export async function searchLocalities(query: string, signal?: AbortSignal): Promise<NominatimResult[]> {
