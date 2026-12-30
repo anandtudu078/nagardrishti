@@ -8,7 +8,9 @@ import { useEffect, useRef, useState } from "react";
 import type { Coordinate } from "@/lib/location";
 import "leaflet/dist/leaflet.css";
 
-const neutralCenter: Coordinate = [20, 0];
+const indiaCenter: Coordinate = [22.5937, 78.9629];
+const indiaBounds: [[number, number], [number, number]] = [[5.0, 65.0], [38.5, 99.0]];
+const esriAttribution = "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics";
 
 type MapProps = {
   tickets?: Ticket[];
@@ -79,7 +81,7 @@ function Recenter({ location, zoom }: { location: Coordinate; zoom: number }) {
     const locationChanged = !previous || previous.location[0] !== location[0] || previous.location[1] !== location[1];
     if (!locationChanged && previous?.zoom === zoom) return;
     previousView.current = { location, zoom };
-    if (previous) map.flyTo(location, zoom, { animate: true, duration: 1.1, easeLinearity: 0.25 });
+    if (previous) map.flyTo(location, zoom, { animate: true, duration: 1.2, easeLinearity: 0.25 });
     else map.setView(location, zoom);
   }, [location, map, zoom]);
   return null;
@@ -111,31 +113,34 @@ function MapResize({ resizeKey }: { resizeKey?: MapProps["resizeKey"] }) {
 
 export default function MapView({ tickets = [], location, userLocation, userAccuracy, onPick, onMapMove, onTicketSelect, resizeKey, zoom = 15, headerOffset = false }: MapProps) {
   const [mapLayer, setMapLayer] = useState<"map" | "satellite">("map");
-  const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as Coordinate : neutralCenter);
-  const mapZoom = location || tickets.length ? zoom : 2;
+  const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as Coordinate : indiaCenter);
+  const mapZoom = location || tickets.length ? zoom : 5;
   return (
-    <MapContainer center={center} zoom={mapZoom} scrollWheelZoom={false} className={`h-full min-h-[280px] w-full rounded-2xl ${headerOffset ? "map-header-offset" : ""}`}>
+    <MapContainer center={center} zoom={mapZoom} minZoom={4} maxBounds={indiaBounds} maxBoundsViscosity={0.75} scrollWheelZoom={false} className={`h-full min-h-[280px] w-full rounded-2xl ${headerOffset ? "map-header-offset" : ""}`}>
       <Recenter location={center} zoom={mapZoom} />
       <MapResize resizeKey={resizeKey} />
       <MapClick onPick={onPick} />
       <MapMove onMapMove={onMapMove} />
       <TileLayer
         className="basemap-crossfade street-basemap"
-        attribution="Tiles &copy; Esri"
+        attribution={esriAttribution}
         url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
         opacity={mapLayer === "map" ? 1 : 0}
+        noWrap
       />
       <TileLayer
         className="basemap-crossfade"
-        attribution="Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics"
+        attribution={esriAttribution}
         url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
         opacity={mapLayer === "satellite" ? 1 : 0}
+        noWrap
       />
       <TileLayer
         className="basemap-crossfade"
         attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>'
         url="https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png"
         opacity={mapLayer === "satellite" ? 0.82 : 0}
+        noWrap
       />
       <div className={`glass-surface absolute right-3 z-[1000] flex rounded-full p-1 ${headerOffset ? "top-20 sm:top-24" : "top-3"}`}>
         <motion.button

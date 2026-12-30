@@ -13,6 +13,13 @@ import type { Coordinate, ReverseGeocodeResult } from "@/lib/location";
 
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="h-[300px] animate-pulse rounded-2xl bg-slate-100" /> });
 const categories: Category[] = ["pothole", "garbage", "streetlight", "water", "drainage", "traffic", "other"];
+const quickJumpCities: Array<{ name: string; coordinate: Coordinate }> = [
+  { name: "Delhi", coordinate: [28.6139, 77.209] },
+  { name: "Mumbai", coordinate: [19.076, 72.8777] },
+  { name: "Bengaluru", coordinate: [12.9716, 77.5946] },
+  { name: "Ranchi", coordinate: [23.3441, 85.3096] },
+  { name: "Kolkata", coordinate: [22.5726, 88.3639] },
+];
 
 type CitizenIntakeProps = {
   location: Coordinate | null;
@@ -530,6 +537,13 @@ export default function CitizenIntake({ location, userLocation, userAccuracy, ad
                   <h1 className="mt-2 text-3xl font-bold leading-tight tracking-[-.04em] text-ink sm:text-4xl">Spot an issue.<br />Snap &amp; send.</h1>
                   <p className="mx-auto mt-2 max-w-sm text-sm leading-5 text-slate-600">Take a photo and we’ll tag the issue and pinpoint where it happened.</p>
                 </div>
+                {!location && <div className="-mx-1">
+                  <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-[.16em] text-slate-500">Start near</p>
+                  <div aria-label="Choose a starting location" className="flex gap-2 overflow-x-auto px-1 pb-1">
+                    <button type="button" onClick={onLocate} className="tap-target inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50/90 px-3 text-xs font-bold text-indigo-700"><MapPin size={14} />Use my GPS</button>
+                    {quickJumpCities.map(({ name, coordinate }) => <button key={name} type="button" onClick={() => commitLocation(coordinate, onSelect)} className="tap-target shrink-0 rounded-full border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700">{name}</button>)}
+                  </div>
+                </div>}
                 <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { void pickPhoto(event.target.files?.[0], "camera"); event.currentTarget.value = ""; }} className="hidden" />
                 <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void pickPhoto(event.target.files?.[0], "gallery"); event.currentTarget.value = ""; }} className="hidden" />
                 <motion.button type="button" onClick={() => { onLocate(); cameraInput.current?.click(); }} whileHover={{ scale: 1.025 }} whileTap={{ scale: 0.97 }} transition={{ type: "spring", stiffness: 420, damping: 24 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-leaf px-5 text-base font-bold text-white shadow-lg shadow-leaf/20"><Camera size={21} />Take Photo</motion.button>
