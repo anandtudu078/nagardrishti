@@ -31,6 +31,7 @@ const quickFilters: Array<{ key: QuickFilter; label: string }> = [
   { key: "streetlight", label: "Streetlight" },
   { key: "escalated", label: "Escalated" },
 ];
+const upvotedTrackingCodesKey = "nagardrishti-upvoted-tracking-codes";
 
 function StatusBadge({ status }: { status: TicketStatus }) {
   const styles: Record<TicketStatus, string> = {
@@ -81,12 +82,24 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
   const [loading, setLoading] = useState(true);
   const [ticketsError, setTicketsError] = useState(false);
   const [notice, setNotice] = useState("");
+  const [upvotedCodes, setUpvotedCodes] = useState<Set<string>>(new Set());
+  const [upvotingCode, setUpvotingCode] = useState<string | null>(null);
   const [escalationPacket, setEscalationPacket] = useState<{ generated_at: string; count: number; tickets: Ticket[] } | null>(null);
   const [resolutionOpen, setResolutionOpen] = useState(false);
   const [proofPhoto, setProofPhoto] = useState<string | null>(null);
+  const [resolutionNote, setResolutionNote] = useState("");
   const [savingStatus, setSavingStatus] = useState(false);
   const proofInput = useRef<HTMLInputElement>(null);
   const loadController = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(upvotedTrackingCodesKey) || "[]") as unknown;
+      if (Array.isArray(saved)) setUpvotedCodes(new Set(saved.filter((code): code is string => typeof code === "string")));
+    } catch {
+      setUpvotedCodes(new Set());
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -246,22 +259,43 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
     }
   }
 
+  async function upvoteTicket(trackingCode: string) {
+    if (upvotedCodes.has(trackingCode) || upvotingCode === trackingCode) return;
+    setUpvotingCode(trackingCode);
+    try {
+      const result = await api<{ tracking_code: string; upvotes: number }>(`/api/tickets/${encodeURIComponent(trackingCode)}/upvote`, { method: "POST" });
+      setTickets((current) => current.map((ticket) => ticket.tracking_code === result.tracking_code
+        ? { ...ticket, upvotes: result.upvotes, upvote_count: result.upvotes }
+        : ticket));
+      setUpvotedCodes((current) => {
+        const next = new Set(current).add(result.tracking_code);
+        try { window.localStorage.setItem(upvotedTrackingCodesKey, JSON.stringify(Array.from(next))); } catch { /* Local double-vote prevention is best effort. */ }
+        return next;
+      });
+      setNotice("Thanks — your support was added to the existing report.");
+    } catch (error) {
+      if (!resetUnauthorizedSession(error)) setNotice(error instanceof Error ? error.message : "Could not upvote this report.");
+    } finally {
+      setUpvotingCode(null);
+    }
+  }
+
   async function changeStatus(status: TicketStatus) {
     if (!selected) return;
-    if (status === "resolved") { setResolutionOpen(true); setProofPhoto(null); return; }
+    if (status === "resolved") { setResolutionOpen(true); setProofPhoto(null); setResolutionNote(""); return; }
     await persistStatus(status);
   }
 
-  async function persistStatus(status: TicketStatus, resolutionPhoto?: string) {
+  async function persistStatus(status: TicketStatus, resolutionPhoto?: string, note?: string) {
     if (!selected) return;
     setSavingStatus(true);
     try {
       await api<Ticket>(`/api/tickets/${selected.id}/status`, {
         method: "PATCH",
         headers: { "X-Admin-Passcode": adminPasscode },
-        body: JSON.stringify({ status, ...(resolutionPhoto ? { resolution_photo_url: resolutionPhoto } : {}) }),
+        body: JSON.stringify({ status, ...(resolutionPhoto ? { resolution_photo_url: resolutionPhoto } : {}), ...(note?.trim() ? { resolution_note: note.trim() } : {}) }),
       });
-      setResolutionOpen(false); setProofPhoto(null); setNotice(`${selected.tracking_code} updated to ${statusLabel(status)}.`); await refresh();
+      setResolutionOpen(false); setProofPhoto(null); setResolutionNote(""); setNotice(`${selected.tracking_code} updated to ${statusLabel(status)}.`); await refresh();
     } catch (error) {
       if (!resetUnauthorizedSession(error)) setNotice(error instanceof Error ? error.message : "Could not update ticket status.");
     }
@@ -270,7 +304,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
 
   async function saveResolution() {
     if (!proofPhoto) return setNotice("Select a proof photo before resolving this ticket.");
-    await persistStatus("resolved", proofPhoto);
+    await persistStatus("resolved", proofPhoto, resolutionNote);
   }
 
   async function chooseProof(file?: File) {
@@ -353,7 +387,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
             </div>
           </div>
           <div className="relative h-[48dvh] min-h-[320px] sm:h-[460px] xl:h-[min(68dvh,720px)]">
-            <MapView tickets={visibleTickets} location={location} userLocation={userLocation} userAccuracy={userAccuracy} onMapMove={setMapCenter} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} />
+            <MapView tickets={visibleTickets} location={location} userLocation={userLocation} userAccuracy={userAccuracy} onMapMove={setMapCenter} resizeKey={detailOpen} onTicketSelect={(ticket) => { setSelectedId(ticket.id); setDetailOpen(true); }} onTicketUpvote={(trackingCode) => { void upvoteTicket(trackingCode); }} upvotedTicketCodes={upvotedCodes} upvotingTicketCode={upvotingCode} />
             {loading && <div aria-label="Refreshing reports" className="skeleton-shimmer pointer-events-none absolute inset-0 z-10 opacity-60" />}
             {!loading && !ticketsError && !tickets.length && <p className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[min(90%,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-lg">{location ? "No issues reported in this area yet. Be the first to report." : "Choose a location to see nearby issues."}</p>}
           </div>
@@ -419,6 +453,7 @@ export default function AdminDashboard({ location, userLocation, userAccuracy, l
           <p className="mt-4 rounded-xl bg-sand p-3 text-sm"><strong>{selected.tracking_code}</strong> · {selected.summary}</p>
           <input ref={proofInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => void chooseProof(event.target.files?.[0])} className="mt-4 block w-full rounded-xl border border-dashed border-slate-300 p-3 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-mint file:px-3 file:py-2 file:font-semibold file:text-leaf" />
           {proofPhoto && <img src={proofPhoto} alt="Selected resolution proof" className="mt-3 max-h-56 w-full rounded-xl object-cover" />}
+          <label className="mt-3 block text-sm font-semibold">Resolution note (optional)<textarea value={resolutionNote} onChange={(event) => setResolutionNote(event.target.value)} maxLength={500} rows={3} placeholder="Briefly describe the completed repair." className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-normal" /></label>
           <div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={() => setResolutionOpen(false)} className="tap-target rounded-xl border border-slate-300 text-sm font-semibold">Cancel</button><button type="button" onClick={() => void saveResolution()} disabled={!proofPhoto || savingStatus} className="tap-target rounded-xl bg-leaf px-3 text-sm font-bold text-white">{savingStatus ? "Saving…" : "Resolve with proof"}</button></div>
         </motion.div>
       </motion.div>}

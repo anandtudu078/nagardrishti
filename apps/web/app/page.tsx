@@ -6,7 +6,7 @@ import { MapPin, ShieldCheck } from "lucide-react";
 import AdminDashboard from "@/components/AdminDashboard";
 import CitizenIntake from "@/components/CitizenIntake";
 import TrackComplaint from "@/components/TrackComplaint";
-import type { TrackedTicket } from "@/lib/api";
+import { API_BASE, type TrackedTicket } from "@/lib/api";
 import { coordinateLocationFallback, GEOCODE_DEBOUNCE_MS, reverseGeocode, type Coordinate, type ReverseGeocodeResult } from "@/lib/location";
 
 type View = "citizen" | "admin";
@@ -68,6 +68,7 @@ export default function Home() {
   const manualLocation = useRef(false);
   const locationRequest = useRef(0);
   const trackRequestVersion = useRef(0);
+  const healthPinged = useRef(false);
 
   const locateMe = useCallback((explicit = true, quiet = false) => {
     if (explicit) manualLocation.current = false;
@@ -133,6 +134,12 @@ export default function Home() {
     selectLocation([ticket.latitude, ticket.longitude]);
     setTrackPanelOpen(false);
   }, [selectLocation]);
+
+  useEffect(() => {
+    if (healthPinged.current) return;
+    healthPinged.current = true;
+    void fetch(`${API_BASE}/health`, { cache: "no-store" }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let active = true;

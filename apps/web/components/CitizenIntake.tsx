@@ -20,6 +20,7 @@ const quickJumpCities: Array<{ name: string; coordinate: Coordinate }> = [
   { name: "Ranchi", coordinate: [23.3441, 85.3096] },
   { name: "Kolkata", coordinate: [22.5726, 88.3639] },
 ];
+const upvotedTrackingCodesKey = "nagardrishti-upvoted-tracking-codes";
 
 type CitizenIntakeProps = {
   location: Coordinate | null;
@@ -97,21 +98,13 @@ async function compressPhoto(file: File): Promise<File> {
   return new File([blob], filename, { type: "image/jpeg", lastModified: file.lastModified });
 }
 
-function voterKey(): string {
-  let key = localStorage.getItem("nagardrishti-voter-key");
-  if (!key) {
-    key = crypto.randomUUID();
-    localStorage.setItem("nagardrishti-voter-key", key);
-  }
-  return key;
-}
-
 export default function CitizenIntake({ location, locationInitialized, userLocation, userAccuracy, address, locality, locationError, locating, onLocate, onSelect, onLocationChange, onTrackStatus }: CitizenIntakeProps) {
   const [category, setCategory] = useState<Category>("pothole");
   const [department, setDepartment] = useState<Department>(departmentForCategory("pothole"));
   const [departmentManuallySelected, setDepartmentManuallySelected] = useState(false);
   const [severity, setSeverity] = useState<"low" | "medium" | "high" | "critical">("medium");
   const [summary, setSummary] = useState("");
+  const [reporterEmail, setReporterEmail] = useState("");
   const [ward, setWard] = useState("");
   const [district, setDistrict] = useState("");
   const [state, setState] = useState("");
@@ -135,6 +128,8 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
   const [submittedTicket, setSubmittedTicket] = useState<Ticket | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [upvotedCodes, setUpvotedCodes] = useState<Set<string>>(new Set());
+  const [upvotingCode, setUpvotingCode] = useState<string | null>(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [step, setStep] = useState(1);
   const [mapCenter, setMapCenter] = useState<Coordinate | null>(location);
@@ -143,6 +138,15 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
   const activeLocation = useRef(location);
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(upvotedTrackingCodesKey) || "[]") as unknown;
+      if (Array.isArray(saved)) setUpvotedCodes(new Set(saved.filter((code): code is string => typeof code === "string")));
+    } catch {
+      setUpvotedCodes(new Set());
+    }
+  }, []);
 
   useEffect(() => {
     activeLocation.current = location;
@@ -328,16 +332,25 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
     } finally { setBusy(false); }
   }
 
-  async function upvote(ticketId: string) {
-    setBusy(true);
+  async function upvote(trackingCode: string) {
+    if (upvotedCodes.has(trackingCode) || upvotingCode === trackingCode) return;
+    setUpvotingCode(trackingCode);
     try {
-      const updated = await api<Ticket>(`/api/tickets/${ticketId}/upvote`, {
-        method: "POST", body: JSON.stringify({ voter_key: voterKey() }),
+      const updated = await api<{ tracking_code: string; upvotes: number }>(`/api/tickets/${encodeURIComponent(trackingCode)}/upvote`, { method: "POST" });
+      const applyCount = (ticket: Ticket) => ticket.tracking_code === updated.tracking_code
+        ? { ...ticket, upvotes: updated.upvotes, upvote_count: updated.upvotes }
+        : ticket;
+      setMatches((current) => current.map(applyCount));
+      setNearbyDepartmentMatches((current) => current.map(applyCount));
+      setNearbyTickets((current) => current.map(applyCount));
+      setUpvotedCodes((current) => {
+        const next = new Set(current).add(updated.tracking_code);
+        try { window.localStorage.setItem(upvotedTrackingCodesKey, JSON.stringify(Array.from(next))); } catch { /* Local double-vote prevention is best effort. */ }
+        return next;
       });
-      setMatches((current) => current.map((ticket) => ticket.id === updated.id ? updated : ticket));
       setMessage("Thanks — your support was added to the existing report.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not upvote this report."); }
-    finally { setBusy(false); }
+    finally { setUpvotingCode(null); }
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -361,7 +374,7 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
       const jurisdictionLabel = locality && locality !== "Resolving locality…" && locality !== "Locality unavailable" ? locality.trim() : null;
       const ticket = await api<Ticket>("/api/tickets", {
         method: "POST",
-        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), district: district.trim() || null, state: state.trim() || null, pin_code: pinCode.trim() || null, department, jurisdiction_label: jurisdictionLabel, latitude: finalLocation[0], longitude: finalLocation[1], photo_url: photo }),
+        body: JSON.stringify({ category, summary: summary.trim() || `${categoryLabel(category)} issue reported`, ward: ward.trim(), district: district.trim() || null, state: state.trim() || null, pin_code: pinCode.trim() || null, department, jurisdiction_label: jurisdictionLabel, reporter_email: reporterEmail.trim() || null, latitude: finalLocation[0], longitude: finalLocation[1], photo_url: photo }),
       });
       setTrackingCode(ticket.tracking_code);
       setSubmittedTicket(ticket);
@@ -438,6 +451,7 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
     setAdjustPin(false);
     setEditAddress(false);
     setSummary("");
+    setReporterEmail("");
     setCategory("pothole");
     setDepartment(departmentForCategory("pothole"));
     setDepartmentManuallySelected(false);
@@ -493,6 +507,9 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
           userLocation={userLocation}
           userAccuracy={userAccuracy}
           headerOffset
+          onTicketUpvote={(trackingCode) => { void upvote(trackingCode); }}
+          upvotedTicketCodes={upvotedCodes}
+          upvotingTicketCode={upvotingCode}
           onPick={adjustPin ? (point) => { commitLocation(point, onLocationChange); setMessage("Pin updated. Refreshing the address."); } : undefined}
           onMapMove={setMapCenter}
         />
@@ -595,7 +612,8 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
                   </div>
                   <label className="block text-xs font-bold text-slate-700">Add a note<textarea value={summary} onChange={(event) => setSummary(event.target.value)} rows={2} maxLength={500} placeholder="Anything else the team should know?" className="mt-1 w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-leaf" /></label>
                   <div className="flex items-center justify-between gap-3"><p className="text-[11px] text-slate-500">Your note stays editable; voice input is optional.</p><button type="button" onClick={recordVoice} aria-pressed={voiceActive} className={`tap-target inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 text-xs font-bold ${voiceActive ? "border-rose-700 bg-rose-50 text-rose-800" : "border-slate-200 bg-white text-ink"}`}><Mic size={15} />{voiceActive ? "Listening…" : "Voice note"}</button></div>
-                  {matches.length > 0 && !allowDuplicate && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold text-ink">Similar report within 50m</p><p className="mt-1 text-xs font-semibold tabular-nums text-slate-700">{matches[0].tracking_code} · {Math.round(matches[0].distance_m ?? 0)}m away</p></div><span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold tabular-nums text-ink">▲ {matches[0].upvote_count}</span></div><p className="mt-2 text-sm text-slate-700">{matches[0].summary}</p><motion.button type="button" onClick={() => void upvote(matches[0].id)} disabled={busy} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target mt-2 w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white shadow-sm">{busy ? "Adding support…" : "Upvote Existing"}</motion.button><button type="button" onClick={() => setAllowDuplicate(true)} className="tap-target mt-1 w-full text-xs font-semibold text-slate-700 underline underline-offset-2">This is a different issue — continue</button></div>}
+                  <label className="block text-xs font-bold text-slate-700">Email for status updates (optional)<input type="email" autoComplete="email" value={reporterEmail} onChange={(event) => setReporterEmail(event.target.value)} maxLength={254} placeholder="you@example.com" className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal outline-none focus:border-leaf" /></label>
+                  {matches.length > 0 && !allowDuplicate && <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold text-ink">Similar report within 50m</p><p className="mt-1 text-xs font-semibold tabular-nums text-slate-700">{matches[0].tracking_code} · {Math.round(matches[0].distance_m ?? 0)}m away</p></div><span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold tabular-nums text-ink">▲ {matches[0].upvotes ?? matches[0].upvote_count}</span></div><p className="mt-2 text-sm text-slate-700">{matches[0].summary}</p><motion.button type="button" onClick={() => void upvote(matches[0].tracking_code)} disabled={upvotedCodes.has(matches[0].tracking_code) || upvotingCode === matches[0].tracking_code} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target mt-2 w-full rounded-xl bg-leaf px-3 text-sm font-bold text-white shadow-sm">+1 · I see this too ({matches[0].upvotes ?? matches[0].upvote_count})</motion.button><button type="button" onClick={() => setAllowDuplicate(true)} className="tap-target mt-1 w-full text-xs font-semibold text-slate-700 underline underline-offset-2">This is a different issue — continue</button></div>}
                   {checked && matches.length === 0 && <p className="rounded-xl bg-mint p-3 text-xs font-semibold text-leaf">No similar reports within 50m. Ready to send.</p>}
                   {checked && matches.length === 0 && nearbyDepartmentMatches.length > 0 && <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">A nearby {department} report is {Math.round(nearbyDepartmentMatches[0].distance_m ?? 0)}m away.</p>}
                   <motion.button type="submit" disabled={busy} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-leaf px-4 text-base font-bold text-white shadow-lg shadow-indigo-600/20 transition hover:bg-indigo-700">{busy ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />{checked ? "Sending report…" : "Checking nearby reports…"}</> : <><Sparkles size={18} />Submit Report</>}</motion.button>

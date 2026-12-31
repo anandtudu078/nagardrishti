@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -50,11 +50,11 @@ DEPARTMENT_BY_CATEGORY: dict[Category, Department] = {
 }
 TICKET_FIELDS = (
     "id,tracking_code,category,summary,ward,department,jurisdiction_label,status,latitude,longitude,photo_url,"
-    "resolution_photo_url,upvote_count,created_at,escalated_at,resolved_at"
+    "resolution_photo_url,upvote_count,upvotes,created_at,escalated_at,resolved_at"
 )
 TRACKING_FIELDS = (
     "tracking_code,category,summary,ward,department,jurisdiction_label,status,photo_url,resolution_photo_url,"
-    "latitude,longitude,created_at,updated_at"
+    "latitude,longitude,upvotes,created_at,updated_at"
 )
 logger = logging.getLogger(__name__)
 NOMINATIM_USER_AGENT = "NagarDrishti/1.0 (+https://nagardrishti-blond.vercel.app)"
@@ -108,9 +108,20 @@ class TicketCreate(StrictModel):
     pin_code: str | None = Field(default=None, max_length=20)
     department: Department | None = None
     jurisdiction_label: str | None = Field(default=None, max_length=200)
+    reporter_email: str | None = Field(default=None, max_length=254)
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     photo_url: str = Field(min_length=1, max_length=MAX_IMAGE_DATA_URL_LENGTH)
+
+    @field_validator("reporter_email")
+    @classmethod
+    def validate_reporter_email(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+            raise ValueError("Enter a valid email address")
+        return normalized
 
 
 class DuplicateCheck(StrictModel):
@@ -127,6 +138,7 @@ class UpvoteRequest(StrictModel):
 class StatusUpdate(StrictModel):
     status: TicketStatus
     resolution_photo_url: str | None = Field(default=None, max_length=MAX_IMAGE_DATA_URL_LENGTH)
+    resolution_note: str | None = Field(default=None, max_length=500)
 
 
 class ClassifyRequest(StrictModel):
@@ -305,6 +317,12 @@ def _present_ticket(row: dict[str, Any]) -> dict[str, Any]:
     for key in ("district", "state", "pin_code"):
         if not ticket.get(key):
             ticket[key] = details.get(key)
+    try:
+        upvotes = int(ticket.get("upvotes", ticket.get("upvote_count", 0)) or 0)
+    except (TypeError, ValueError):
+        upvotes = 0
+    ticket["upvotes"] = max(upvotes, 0)
+    ticket["upvote_count"] = ticket.get("upvote_count", ticket["upvotes"])
     return ticket
 
 
@@ -386,6 +404,73 @@ def _dispatch_ticket_email(ticket: dict[str, Any], recipient: str) -> None:
         response.raise_for_status()
     except Exception:
         logger.exception("Department email dispatch failed for ticket %s", ticket.get("tracking_code", "unknown"))
+
+
+def _reporter_email_for_ticket(ticket_id: str) -> tuple[str | None, str | None, str | None]:
+    try:
+        result = (
+            _require_supabase().table("tickets").select("tracking_code,reporter_email,status")
+            .eq("id", ticket_id).maybe_single().execute()
+        )
+        row = result.data or {}
+        return (
+            str(row.get("reporter_email") or "").strip() or None,
+            str(row.get("tracking_code") or "").strip() or None,
+            str(row.get("status") or "").strip() or None,
+        )
+    except Exception:
+        logger.warning(
+            "Reporter email lookup unavailable for ticket %s; apply migration 007_ticket_reporter_upvotes.sql",
+            ticket_id,
+            exc_info=True,
+        )
+        return None, None, None
+
+
+def _dispatch_resolution_email(
+    recipient: str,
+    tracking_code: str,
+    resolution_note: str | None,
+    resolution_photo_url: str | None,
+) -> None:
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    from_email = os.getenv("RESEND_FROM_EMAIL", "").strip()
+    if not api_key or not from_email:
+        return
+    note = (resolution_note or "").strip() or "No resolution note was provided."
+    photo_url = (resolution_photo_url or "").strip()
+    frontend_url = (os.getenv("FRONTEND_URL") or os.getenv("WEB_ORIGIN") or "http://localhost:3000").strip().rstrip("/")
+    tracking_url = f"{frontend_url}/?track={quote(tracking_code)}"
+    proof_url = photo_url if photo_url.startswith("https://") else tracking_url
+    text_lines = [
+        f"Your civic complaint {tracking_code} has been resolved.",
+        "Status: Resolved",
+        f"Resolution note: {note}",
+        f"View resolution proof and current status: {proof_url}",
+    ]
+    html_body = (
+        f"<h2>Your complaint {html.escape(tracking_code)} has been resolved</h2>"
+        f"<p><strong>Status:</strong> Resolved</p>"
+        f"<p><strong>Resolution note:</strong> {html.escape(note)}</p>"
+    )
+    escaped_url = html.escape(proof_url, quote=True)
+    html_body += f'<p><strong>Resolution proof:</strong> <a href="{escaped_url}">View after photo and status</a></p>'
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "from": from_email,
+                "to": [recipient],
+                "subject": f"Complaint {tracking_code} resolved",
+                "html": html_body,
+                "text": "\n".join(text_lines),
+            },
+            timeout=8.0,
+        )
+        response.raise_for_status()
+    except Exception:
+        logger.exception("Reporter resolution email dispatch failed for ticket %s", tracking_code)
 
 
 @app.get("/health")
@@ -686,6 +771,18 @@ def create_ticket(request: Request, ticket_request: TicketCreate, background_tas
         saved_ticket["district"] = (ticket_request.district or "").strip() or None
         saved_ticket["state"] = (ticket_request.state or "").strip() or None
         saved_ticket["pin_code"] = pin_code
+        reporter_email = ticket_request.reporter_email
+        if reporter_email:
+            try:
+                _require_supabase().table("tickets").update({"reporter_email": reporter_email}).eq(
+                    "tracking_code", tracking_code
+                ).execute()
+            except Exception:
+                logger.warning(
+                    "Optional reporter email could not be stored for ticket %s; apply migration 007_ticket_reporter_upvotes.sql",
+                    tracking_code,
+                    exc_info=True,
+                )
         recipient = _find_department_contact_email(saved_ticket)
         saved_ticket["email_dispatched"] = bool(recipient)
         if recipient:
@@ -701,23 +798,48 @@ def create_ticket(request: Request, ticket_request: TicketCreate, background_tas
         raise HTTPException(status_code=503, detail=detail) from exc
 
 
-@app.post("/api/tickets/{ticket_id}/upvote")
-def upvote_ticket(ticket_id: str, request: UpvoteRequest) -> dict[str, Any]:
+@app.post("/api/tickets/{tracking_code}/upvote")
+@limiter.limit("30/minute")
+def upvote_ticket(
+    request: Request,
+    tracking_code: str,
+    legacy_request: UpvoteRequest | None = None,
+) -> dict[str, Any]:
     try:
-        _require_supabase().table("ticket_upvotes").insert({"ticket_id": ticket_id, "voter_key": request.voter_key}).execute()
-        row = _get_ticket(ticket_id)
-        if row is None:
+        database = _require_supabase()
+        if legacy_request is not None:
+            database.table("ticket_upvotes").insert({
+                "ticket_id": tracking_code,
+                "voter_key": legacy_request.voter_key,
+            }).execute()
+            ticket = _get_ticket(tracking_code)
+            if ticket is None:
+                raise HTTPException(status_code=404, detail="Ticket not found")
+            return {"tracking_code": ticket["tracking_code"], "upvotes": ticket["upvotes"]}
+
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", tracking_code.strip()):
             raise HTTPException(status_code=404, detail="Ticket not found")
-        return row
+        result = database.rpc(
+            "increment_ticket_upvotes",
+            {"p_tracking_code": tracking_code.strip()},
+        ).execute()
+        rows = result.data or []
+        row = rows[0] if isinstance(rows, list) and rows else rows if isinstance(rows, dict) else None
+        if not row:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        return {"tracking_code": str(row["tracking_code"]), "upvotes": int(row["upvotes"])}
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("Ticket upvote failed for ticket %s", ticket_id)
-        raise HTTPException(status_code=409, detail="This device has already upvoted or the ticket was not found") from exc
+        logger.exception("Ticket upvote failed for tracking code %s", tracking_code)
+        if legacy_request is not None:
+            raise HTTPException(status_code=409, detail="This device has already upvoted or the ticket was not found") from exc
+        raise HTTPException(status_code=503, detail="Ticket upvote is temporarily unavailable") from exc
 
 
 @app.patch("/api/tickets/{ticket_id}/status")
 def update_ticket_status(
+    background_tasks: BackgroundTasks,
     ticket_id: str,
     request: StatusUpdate,
     x_admin_passcode: str | None = Header(default=None, alias="X-Admin-Passcode"),
@@ -733,10 +855,24 @@ def update_ticket_status(
     elif request.status == "escalated":
         values["escalated_at"] = now_iso()
     try:
+        reporter_email = None
+        tracking_code = None
+        previous_status = None
+        if request.status == "resolved":
+            reporter_email, tracking_code, previous_status = _reporter_email_for_ticket(ticket_id)
         result = _require_supabase().table("tickets").update(values).eq("id", ticket_id).execute()
         if not result.data:
             raise HTTPException(status_code=404, detail="Ticket not found")
-        return _present_ticket(result.data[0])
+        ticket = _present_ticket(result.data[0])
+        if request.status == "resolved" and reporter_email and previous_status != "resolved":
+            background_tasks.add_task(
+                _dispatch_resolution_email,
+                reporter_email,
+                tracking_code or str(ticket.get("tracking_code") or "Unknown"),
+                request.resolution_note,
+                request.resolution_photo_url,
+            )
+        return ticket
     except HTTPException:
         raise
     except Exception as exc:

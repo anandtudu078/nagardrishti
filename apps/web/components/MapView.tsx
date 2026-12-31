@@ -20,6 +20,9 @@ type MapProps = {
   onPick?: (location: Coordinate) => void;
   onMapMove?: (location: Coordinate) => void;
   onTicketSelect?: (ticket: Ticket) => void;
+  onTicketUpvote?: (trackingCode: string) => void;
+  upvotedTicketCodes?: ReadonlySet<string>;
+  upvotingTicketCode?: string | null;
   resizeKey?: string | number | boolean;
   zoom?: number;
   headerOffset?: boolean;
@@ -111,7 +114,7 @@ function MapResize({ resizeKey }: { resizeKey?: MapProps["resizeKey"] }) {
   return null;
 }
 
-export default function MapView({ tickets = [], location, userLocation, userAccuracy, onPick, onMapMove, onTicketSelect, resizeKey, zoom = 15, headerOffset = false }: MapProps) {
+export default function MapView({ tickets = [], location, userLocation, userAccuracy, onPick, onMapMove, onTicketSelect, onTicketUpvote, upvotedTicketCodes, upvotingTicketCode, resizeKey, zoom = 15, headerOffset = false }: MapProps) {
   const [mapLayer, setMapLayer] = useState<"map" | "satellite">("map");
   const center = location ?? (tickets.length ? [tickets[0].latitude, tickets[0].longitude] as Coordinate : indiaCenter);
   const mapZoom = location || tickets.length ? zoom : 5;
@@ -164,14 +167,16 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
       {userLocation && <Marker position={userLocation} icon={userLocationIcon()} keyboard={false} zIndexOffset={1000}>
         <Tooltip direction="top" offset={[0, -14]} permanent>You are here</Tooltip>
       </Marker>}
-      {tickets.map((ticket) => (
-        <Marker
+      {tickets.map((ticket) => {
+        const alreadyUpvoted = upvotedTicketCodes?.has(ticket.tracking_code) ?? false;
+        const upvotes = ticket.upvotes ?? ticket.upvote_count ?? 0;
+        return <Marker
           key={ticket.id}
           position={[ticket.latitude, ticket.longitude]}
           icon={ticketIcon(ticket.status)}
           eventHandlers={{ click: () => onTicketSelect?.(ticket) }}
         >
-          <Popup>
+          <Popup className="ticket-glass-popup">
             <strong>{ticket.tracking_code}</strong>
             <div>{ticket.summary}</div>
             <small>{ticket.category} · {ticket.status.replace("_", " ")}</small>
@@ -179,9 +184,16 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
               <span className="rounded-full bg-indigo-50 px-2 py-1 text-[10px] font-semibold text-indigo-800">{ticket.department}</span>
               {ticket.jurisdiction_label && <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{ticket.jurisdiction_label}</span>}
             </div>
+            {onTicketUpvote && <button
+              type="button"
+              onClick={() => onTicketUpvote(ticket.tracking_code)}
+              disabled={alreadyUpvoted || upvotingTicketCode === ticket.tracking_code}
+              aria-pressed={alreadyUpvoted}
+              className="mt-2 min-h-9 rounded-full border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >+1 · I see this too ({upvotes})</button>}
           </Popup>
-        </Marker>
-      ))}
+        </Marker>;
+      })}
       {location && onPick && (
         <Marker
           position={location}

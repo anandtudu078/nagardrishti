@@ -95,6 +95,17 @@ class TrackingSupabase:
         return self.query
 
 
+class AtomicUpvoteSupabase:
+    def __init__(self):
+        self.rpc_name = None
+        self.rpc_args = None
+
+    def rpc(self, name, args):
+        self.rpc_name = name
+        self.rpc_args = args
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=[{"tracking_code": "ND-A1B2C3D4", "upvotes": 8}]))
+
+
 class InsertTable:
     def __init__(self):
         self.values = None
@@ -182,7 +193,7 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
 
 def test_nearby_endpoint_filters_open_tickets_by_department(monkeypatch):
     rows = [
-        {"id": "roads", "department": "PWD / Road Construction Department", "status": "pending", "distance_m": 42},
+        {"id": "roads", "department": "PWD / Road Construction Department", "status": "pending", "distance_m": 42, "upvote_count": 6},
         {"id": "water", "department": "Water Supply / PHED / Jal Board", "status": "pending", "distance_m": 28},
         {"id": "resolved", "department": "PWD / Road Construction Department", "status": "resolved", "distance_m": 12},
     ]
@@ -201,6 +212,7 @@ def test_nearby_endpoint_filters_open_tickets_by_department(monkeypatch):
     assert response.status_code == 200
     assert [ticket["id"] for ticket in response.json()] == ["roads"]
     assert response.json()[0]["distance_m"] == 42
+    assert response.json()[0]["upvotes"] == 6
     assert requested == [(23.7, 86.4, 100)]
 
 
@@ -211,6 +223,7 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
         "status": "resolved", "photo_url": "https://example.test/issue.jpg",
         "resolution_photo_url": "proof.jpg", "latitude": 25.6, "longitude": 85.1,
         "department": "PWD / Road Construction Department", "jurisdiction_label": "Central, Bihar, India",
+        "upvotes": 8,
         "district": None, "state": None, "pin_code": None,
         "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-02T10:00:00+00:00",
     }
@@ -225,7 +238,30 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
     assert "updated_at" in database.query.fields
     assert "department" in database.query.fields
     assert "jurisdiction_label" in database.query.fields
+    assert "upvotes" in database.query.fields
     assert not {"district", "state", "pin_code"}.intersection(database.query.fields)
+
+
+def test_tracking_code_upvote_uses_atomic_rpc_and_returns_count(monkeypatch):
+    database = AtomicUpvoteSupabase()
+    monkeypatch.setattr(main, "supabase", database)
+
+    response = client.post("/api/tickets/nd-a1b2c3d4/upvote")
+
+    assert response.status_code == 200
+    assert response.json() == {"tracking_code": "ND-A1B2C3D4", "upvotes": 8}
+    assert database.rpc_name == "increment_ticket_upvotes"
+    assert database.rpc_args == {"p_tracking_code": "nd-a1b2c3d4"}
+
+
+def test_tracking_code_upvote_is_limited_to_thirty_requests_per_minute(monkeypatch):
+    monkeypatch.setattr(main, "supabase", AtomicUpvoteSupabase())
+    headers = {"X-Forwarded-For": "198.51.100.77"}
+
+    responses = [client.post("/api/tickets/ND-A1B2C3D4/upvote", headers=headers) for _ in range(31)]
+
+    assert all(response.status_code == 200 for response in responses[:30])
+    assert responses[-1].status_code == 429
 
 
 def test_reverse_geocode_returns_indian_address_parts_and_jurisdiction(monkeypatch):
@@ -436,6 +472,141 @@ def test_create_ticket_avoids_optional_address_columns_in_insert(monkeypatch):
     assert response.json()["state"] == "Jharkhand"
     assert response.json()["pin_code"] == "826001"
     assert "nd-address" in database.query.values["summary"]
+
+
+def test_ticket_creation_stores_optional_reporter_email_when_column_is_available(monkeypatch):
+    class ReporterEmailQuery(InsertTable):
+        def __init__(self):
+            super().__init__()
+            self.updated = None
+
+        def update(self, values):
+            self.updated = values
+            return self
+
+        def eq(self, field, value):
+            self.lookup = (field, value)
+            return self
+
+    class ReporterEmailSupabase:
+        def __init__(self):
+            self.query = ReporterEmailQuery()
+
+        def table(self, name):
+            assert name == "tickets"
+            return self.query
+
+    database = ReporterEmailSupabase()
+    monkeypatch.setattr(main, "supabase", database)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("RESEND_FROM_EMAIL", raising=False)
+
+    response = client.post("/api/tickets", json={
+        "category": "other", "summary": "A civic issue to inspect", "ward": "Local area",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
+        "reporter_email": "citizen@example.test",
+    }, headers={"X-Forwarded-For": "198.51.100.78"})
+
+    assert response.status_code == 201
+    assert database.query.updated == {"reporter_email": "citizen@example.test"}
+    assert database.query.lookup == ("tracking_code", response.json()["tracking_code"])
+    assert "reporter_email" not in response.json()
+
+
+def test_invalid_reporter_email_is_rejected():
+    response = client.post("/api/tickets", json={
+        "category": "other", "summary": "A civic issue to inspect", "ward": "Local area",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
+        "reporter_email": "not-an-email",
+    }, headers={"X-Forwarded-For": "198.51.100.79"})
+
+    assert response.status_code == 422
+    assert "valid email" in response.json()["detail"]
+
+
+def test_resolving_ticket_queues_reporter_email_with_note_and_proof(monkeypatch):
+    class StatusQuery:
+        def __init__(self, database):
+            self.database = database
+            self.fields = None
+            self.values = None
+            self.lookup = None
+
+        def select(self, fields):
+            self.fields = fields
+            return self
+
+        def update(self, values):
+            self.values = values
+            return self
+
+        def eq(self, field, value):
+            self.lookup = (field, value)
+            return self
+
+        def maybe_single(self):
+            return self
+
+        def execute(self):
+            if self.fields:
+                return SimpleNamespace(data={"tracking_code": "ND-RESOLVED", "reporter_email": "citizen@example.test"})
+            if self.values:
+                row = {**self.database.ticket, **self.values}
+                return SimpleNamespace(data=[row])
+            return SimpleNamespace(data=None)
+
+    class StatusSupabase:
+        def __init__(self):
+            self.ticket = {
+                "id": "ticket-id", "tracking_code": "ND-RESOLVED", "category": "pothole",
+                "summary": "Repaired road", "ward": "Central", "department": "PWD / Road Construction Department",
+                "jurisdiction_label": "Central, Bihar", "status": "pending", "latitude": 25.0, "longitude": 85.0,
+                "photo_url": "https://example.test/before.jpg", "resolution_photo_url": None,
+                "upvote_count": 0, "upvotes": 0, "created_at": "2026-01-01T00:00:00+00:00",
+                "escalated_at": None, "resolved_at": None,
+            }
+
+        def table(self, name):
+            assert name == "tickets"
+            return StatusQuery(self)
+
+    database = StatusSupabase()
+    scheduled = []
+    sent = []
+    monkeypatch.setattr(main, "supabase", database)
+    monkeypatch.setenv("ADMIN_PASSCODE", "test-admin-passcode")
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setenv("RESEND_FROM_EMAIL", "reports@example.test")
+    monkeypatch.setenv("FRONTEND_URL", "https://civic.example.test")
+    monkeypatch.setattr(main.BackgroundTasks, "add_task", lambda self, func, *args, **kwargs: scheduled.append((func, args)))
+    monkeypatch.setattr(
+        main,
+        "httpx",
+        SimpleNamespace(post=lambda url, **kwargs: (sent.append((url, kwargs)) or SimpleNamespace(raise_for_status=lambda: None))),
+        raising=False,
+    )
+
+    result = main.update_ticket_status(
+        main.BackgroundTasks(),
+        "ticket-id",
+        main.StatusUpdate(
+            status="resolved",
+            resolution_photo_url="https://example.test/after.jpg",
+            resolution_note="The road surface was repaired.",
+        ),
+        "test-admin-passcode",
+    )
+
+    assert result["status"] == "resolved"
+    assert len(scheduled) == 1
+    scheduled[0][0](*scheduled[0][1])
+    assert len(sent) == 1
+    message = sent[0][1]["json"]
+    assert message["to"] == ["citizen@example.test"]
+    assert "ND-RESOLVED" in message["text"]
+    assert "Status: Resolved" in message["text"]
+    assert "The road surface was repaired." in message["text"]
+    assert "https://example.test/after.jpg" in message["text"]
 
 
 def test_create_ticket_returns_insert_failure_detail_outside_production(monkeypatch):

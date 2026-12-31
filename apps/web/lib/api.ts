@@ -41,6 +41,7 @@ export type Ticket = {
   photo_url: string;
   resolution_photo_url: string | null;
   upvote_count: number;
+  upvotes?: number;
   created_at: string;
   escalated_at: string | null;
   resolved_at: string | null;
@@ -48,7 +49,7 @@ export type Ticket = {
   distance_m?: number;
 };
 
-export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary" | "ward" | "district" | "state" | "pin_code" | "department" | "jurisdiction_label" | "status" | "photo_url" | "resolution_photo_url" | "latitude" | "longitude" | "created_at"> & {
+export type TrackedTicket = Pick<Ticket, "tracking_code" | "category" | "summary" | "ward" | "district" | "state" | "pin_code" | "department" | "jurisdiction_label" | "status" | "photo_url" | "resolution_photo_url" | "latitude" | "longitude" | "upvotes" | "created_at"> & {
   updated_at: string;
 };
 
@@ -59,7 +60,7 @@ export class ApiError extends Error {
   }
 }
 
-const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 const DEFAULT_API_TIMEOUT_MS = 120_000;
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -71,7 +72,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = setTimeout(() => timeoutController.abort(), DEFAULT_API_TIMEOUT_MS);
 
   try {
-    const response = await fetch(`${apiBase}${path}`, {
+    const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers: { "Content-Type": "application/json", ...init?.headers },
       cache: "no-store",

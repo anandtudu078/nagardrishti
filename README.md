@@ -32,11 +32,12 @@ The app is designed for localities across India rather than one municipality or 
 - **AI-assisted Indian civic triage:** Google Gemini returns structured category, canonical department, summary, and severity. Category-based routing is preselected and citizens can override it before submission: pothole → PWD / Road Construction Department; garbage → Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads); streetlight → Electricity Board / DISCOM (Streetlights & Power); water → Water Supply / PHED / Jal Board; drainage → Drainage & Sewerage Board; traffic and transport → Traffic Police / Transport Department; other → District Collectorate / DC Office (General Grievance). A local classification fallback is available when Gemini is not configured or reachable.
 - **India-locality routing:** OpenStreetMap Nominatim reverse geocoding pre-fills editable Ward / Locality, District, State, and PIN fields and provides a live `jurisdiction_label`. The base ticket schema stores optional district/state/PIN details in a compact marker in `summary`; API responses restore them as structured fields without requiring extra database columns. No city or state is hardcoded.
 - **Interactive map:** Leaflet supports street and satellite layers, draggable pins, ticket markers, nearby ticket refresh, and desktop-safe page scrolling.
-- **Duplicate prevention and community input:** PostGIS checks for nearby reports using `ST_DWithin`, with a default 50 m radius; citizens can upvote an existing report.
+- **Duplicate prevention and community input:** PostGIS checks for nearby reports using `ST_DWithin`, with a default 50 m radius; citizens can add a rate-limited `+1 · I see this too` vote from map pins or duplicate warnings, with per-browser repeat-vote prevention.
+- **Status email updates:** Citizens may optionally provide an email when reviewing a report; when an admin resolves it, a best-effort Resend message includes the tracking code, status, resolution note, and proof link.
 - **Tracking and complaint dispatch:** shareable `/?track=<code>` links open the Track drawer. Confirmation and tracking views include an Indian formal grievance letter addressed to the concerned officer and department, with tracking ID, category, location, Google Maps link, evidence photo URL, and shareable tracking link; an email-draft fallback is included.
 - **Optional department email:** after a ticket is stored, the API looks up an exact case-insensitive jurisdiction/department match in `department_contacts` and queues delivery through Resend with FastAPI `BackgroundTasks`. Email failure does not invalidate ticket creation; `email_dispatched` indicates that a matching dispatch was queued.
 - **Admin dashboard:** the interface has an `X-Admin-Passcode` passcode gate, department, jurisdiction, State, District, and Status filters, status updates, escalation review, and resolution-proof upload. The API requires the passcode for status mutations and escalation runs. A proof photo is required before a ticket can be marked resolved.
-- **API hardening:** SlowAPI limits ticket creation to 5 requests/minute and tracking lookups to 30 requests/minute per client IP. Base64 image uploads accept JPEG, PNG, or WebP and are capped at 5 MB.
+- **API hardening:** SlowAPI limits ticket creation to 5 requests/minute and tracking/upvote requests to 30 requests/minute per client IP. The web client silently pings `/health` on load to wake a sleeping API. Base64 image uploads accept JPEG, PNG, or WebP and are capped at 5 MB.
 
 ## Screenshots
 
@@ -131,6 +132,7 @@ supabase/
     004_department_contacts.sql
     005_india_departments_and_traffic.sql
     006_ticket_indian_address.sql
+    007_ticket_reporter_upvotes.sql
 ```
 
 ## Environment Variables
@@ -165,10 +167,10 @@ Copy the templates to local environment files and provide secrets only in local 
 
 ## Database Schema
 
-Apply the SQL files in `supabase/migrations` in numeric order through `005_india_departments_and_traffic.sql` for Indian department routing. `006_ticket_indian_address.sql` is optional: the current API deliberately avoids those optional columns for compatibility and round-trips district/state/PIN in the existing `summary` column. The reverse-geocode endpoint returns Nominatim's locality, district, state, and postcode alongside `jurisdiction_label`; the citizen can edit these values before they are stored with a ticket. The API requires the configured Supabase database for ticket operations and does not substitute hardcoded ticket fixtures.
+Apply the SQL files in `supabase/migrations` in numeric order through `007_ticket_reporter_upvotes.sql`. `006_ticket_indian_address.sql` remains optional: the current API deliberately avoids those columns for compatibility and round-trips district/state/PIN in the existing `summary` column. Migration `007` adds `tickets.upvotes` and nullable `tickets.reporter_email`, synchronizes the new count with the legacy `upvote_count`, and adds the atomic tracking-code upvote RPC. The reverse-geocode endpoint returns Nominatim's locality, district, state, and postcode alongside `jurisdiction_label`; the citizen can edit these values before they are stored with a ticket. The API requires the configured Supabase database for ticket operations and does not substitute hardcoded ticket fixtures.
 
-- **`public.tickets`** stores `id`, unique `tracking_code`, `category`, `summary`, `ward`/locality, `department`, `jurisdiction_label`, `status`, latitude/longitude, PostGIS `location` as `GEOGRAPHY(POINT, 4326)`, evidence and resolution photo references, `upvote_count`, and created/updated/escalated/resolved timestamps. District, State, and PIN are carried in `summary` by the current API (migration `006` can add dedicated columns if desired). A GIST index supports spatial queries. A database constraint prevents `resolved` status without `resolution_photo_url`.
-- **`public.ticket_upvotes`** stores a ticket and voter key, with a unique ticket/voter constraint and a trigger that maintains `tickets.upvote_count`.
+- **`public.tickets`** stores `id`, unique `tracking_code`, `category`, `summary`, `ward`/locality, `department`, `jurisdiction_label`, `status`, latitude/longitude, PostGIS `location` as `GEOGRAPHY(POINT, 4326)`, evidence and resolution photo references, `upvote_count`, `upvotes`, optional `reporter_email`, and created/updated/escalated/resolved timestamps. District, State, and PIN are carried in `summary` by the current API (migration `006` can add dedicated columns if desired). A GIST index supports spatial queries. A database constraint prevents `resolved` status without `resolution_photo_url`.
+- **`public.ticket_upvotes`** stores a ticket and voter key, with a unique ticket/voter constraint and a trigger that maintains both `tickets.upvote_count` and `tickets.upvotes`. The public `+1` route uses the atomic `increment_ticket_upvotes` RPC.
 - **`public.department_contacts`** maps `jurisdiction_label` and `department` to `contact_email`. A unique index on lowercase jurisdiction and department supports case-insensitive matching for email dispatch.
 - **`public.find_nearby_tickets`** is the PostGIS RPC used for nearby and duplicate queries. The duplicate-check API defaults to 50 m and accepts a bounded configurable radius.
 
