@@ -163,7 +163,22 @@ def now_iso() -> str:
 
 app = FastAPI(title="NagarDrishti API", version="1.0.0")
 app.state.limiter = limiter
-origins = [origin.strip() for origin in os.getenv("WEB_ORIGIN", "http://localhost:3000").split(",") if origin.strip()]
+
+
+def _cors_origins(configured: str | None = None) -> list[str]:
+    defaults = (
+        "https://nagardrishti-blond.vercel.app",
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:3001",
+    )
+    configured_value = os.getenv("WEB_ORIGIN", "") if configured is None else configured
+    extras = tuple(origin.strip() for origin in configured_value.split(",") if origin.strip())
+    return list(dict.fromkeys((*defaults, *extras)))
+
+
+origins = _cors_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -317,12 +332,17 @@ def _present_ticket(row: dict[str, Any]) -> dict[str, Any]:
     for key in ("district", "state", "pin_code"):
         if not ticket.get(key):
             ticket[key] = details.get(key)
-    try:
-        upvotes = int(ticket.get("upvotes", ticket.get("upvote_count", 0)) or 0)
-    except (TypeError, ValueError):
-        upvotes = 0
-    ticket["upvotes"] = max(upvotes, 0)
-    ticket["upvote_count"] = ticket.get("upvote_count", ticket["upvotes"])
+    def normalized_count(value: Any) -> int:
+        try:
+            return max(int(value or 0), 0)
+        except (TypeError, ValueError):
+            return 0
+
+    raw_upvotes = ticket.get("upvotes")
+    raw_upvote_count = ticket.get("upvote_count")
+    upvotes = max(normalized_count(raw_upvotes), normalized_count(raw_upvote_count))
+    ticket["upvotes"] = upvotes
+    ticket["upvote_count"] = upvotes
     return ticket
 
 
@@ -436,6 +456,10 @@ def _dispatch_resolution_email(
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     from_email = os.getenv("RESEND_FROM_EMAIL", "").strip()
     if not api_key or not from_email:
+        logger.warning(
+            "Skipping reporter resolution email for ticket %s: RESEND_API_KEY or RESEND_FROM_EMAIL is not configured",
+            tracking_code,
+        )
         return
     note = (resolution_note or "").strip() or "No resolution note was provided."
     photo_url = (resolution_photo_url or "").strip()
@@ -611,7 +635,7 @@ def nearby_tickets(
     lat: float = Query(ge=-90, le=90),
     lng: float = Query(ge=-180, le=180),
     department: Department | None = Query(default=None),
-    radius_m: float = Query(default=100, gt=0, le=5000),
+    radius_m: float = Query(default=5000, gt=0, le=5000),
 ) -> list[dict[str, Any]]:
     try:
         rows = [_present_ticket(row) for row in _all_tickets(latitude=lat, longitude=lng, radius_m=radius_m)]
@@ -871,6 +895,11 @@ def update_ticket_status(
                 tracking_code or str(ticket.get("tracking_code") or "Unknown"),
                 request.resolution_note,
                 request.resolution_photo_url,
+            )
+        elif request.status == "resolved" and previous_status != "resolved":
+            logger.info(
+                "Skipping reporter resolution email for ticket %s: no reporter_email is configured",
+                tracking_code or ticket.get("tracking_code", ticket_id),
             )
         return ticket
     except HTTPException:

@@ -245,6 +245,8 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
         try { exifLocation = await exifr.gps(file) as { latitude?: number; longitude?: number } | null; } catch { exifLocation = null; }
         if (Number.isFinite(exifLocation?.latitude) && Number.isFinite(exifLocation?.longitude)) {
           commitLocation([exifLocation!.latitude!, exifLocation!.longitude!], onSelect);
+        } else {
+          onLocate();
         }
       }
       const compressedFile = await compressPhoto(file);
@@ -312,7 +314,7 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
     if (!point) throw new Error("Choose a location with GPS, search, or a map pin before checking nearby reports.");
     setBusy(true); setMessage("");
     try {
-      const nearbySearch = new URLSearchParams({ lat: String(point[0]), lng: String(point[1]), department, radius_m: "100" });
+      const nearbySearch = new URLSearchParams({ lat: String(point[0]), lng: String(point[1]), department, radius_m: "5000" });
       const [duplicateCheck, nearbyCheck] = await Promise.allSettled([
         api<{ matches: Ticket[] }>("/api/tickets/check-duplicates", {
           method: "POST", body: JSON.stringify({ latitude: point[0], longitude: point[1], category, radius_m: 50 }),
@@ -324,7 +326,10 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
       setMatches(duplicateCheck.value.matches);
       setNearbyDepartmentMatches(nearbyCheck.status === "fulfilled" ? nearbyCheck.value : []);
       setChecked(true); setCheckedLocation(point); setAllowDuplicate(false);
-      if (nearbyCheck.status === "rejected") setMessage("The 50m duplicate check passed, but the wider nearby warning could not load.");
+      if (nearbyCheck.status === "rejected") {
+        const detail = nearbyCheck.reason instanceof Error ? nearbyCheck.reason.message : "Unknown API error";
+        setMessage(`The 50m duplicate check passed, but the wider nearby warning could not load: ${detail}`);
+      }
       return duplicateCheck.value.matches;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not check nearby reports.");
@@ -427,8 +432,12 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
     if (navigator.share) {
       try { await navigator.share(content); } catch { /* User cancelled the native share sheet. */ }
     } else {
-      await navigator.clipboard.writeText(`${content.text} ${content.url}`);
-      setMessage("Report details copied so you can share them.");
+      try {
+        await navigator.clipboard.writeText(`${content.text} ${content.url}`);
+        setMessage("Report details copied so you can share them.");
+      } catch {
+        setMessage("Sharing and clipboard access are unavailable in this browser.");
+      }
     }
   }
 
@@ -577,7 +586,7 @@ export default function CitizenIntake({ location, locationInitialized, userLocat
                 </div>}
                 <input ref={cameraInput} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { void pickPhoto(event.target.files?.[0], "camera"); event.currentTarget.value = ""; }} className="hidden" />
                 <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void pickPhoto(event.target.files?.[0], "gallery"); event.currentTarget.value = ""; }} className="hidden" />
-                <motion.button type="button" onClick={() => cameraInput.current?.click()} whileHover={{ scale: 1.025 }} whileTap={{ scale: 0.97 }} transition={{ type: "spring", stiffness: 420, damping: 24 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-leaf px-5 text-base font-bold text-white shadow-lg shadow-leaf/20"><Camera size={21} />Take Photo</motion.button>
+                <motion.button type="button" onClick={() => { onLocate(); cameraInput.current?.click(); }} whileHover={{ scale: 1.025 }} whileTap={{ scale: 0.97 }} transition={{ type: "spring", stiffness: 420, damping: 24 }} className="tap-target inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-leaf px-5 text-base font-bold text-white shadow-lg shadow-leaf/20"><Camera size={21} />Take Photo</motion.button>
                 <motion.button type="button" onClick={() => galleryInput.current?.click()} whileHover={{ y: -1 }} whileTap={{ scale: 0.98 }} className="tap-target inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-indigo-200 bg-white/80 px-4 text-sm font-bold text-leaf"><Images size={18} />Upload from Gallery</motion.button>
                 {photoProcessing && <div className="skeleton-shimmer rounded-2xl p-3 text-center text-sm font-semibold text-indigo-700">Optimizing photo and preparing issue details…</div>}
               </> : <>

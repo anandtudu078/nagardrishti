@@ -148,7 +148,7 @@ Copy the templates to local environment files and provide secrets only in local 
 | `GEMINI_API_KEY` | Optional | Enables Gemini photo and note classification; otherwise local keyword fallback is used. |
 | `GEMINI_MODEL` | Optional | Gemini model name; defaults in code to `gemini-2.0-flash`. |
 | `ADMIN_PASSCODE` | For admin mutations | Shared passcode verified by the API for protected status and escalation actions. |
-| `WEB_ORIGIN` | Optional | Comma-separated CORS origin allowlist; defaults to `http://localhost:3000`. Also a fallback base URL for email links. |
+| `WEB_ORIGIN` | Optional | Comma-separated additional CORS origins; built-in defaults include the production Vercel URL and localhost/127.0.0.1 ports 3000–3001. Also a fallback base URL for email links. |
 | `FRONTEND_URL` | Optional | Frontend base URL used when constructing tracking links in department email; falls back to `WEB_ORIGIN`. |
 | `RESEND_API_KEY` | Optional | Resend API credential. |
 | `RESEND_FROM_EMAIL` | Optional | Verified Resend sender address. |

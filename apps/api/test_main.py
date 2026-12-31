@@ -213,7 +213,7 @@ def test_nearby_endpoint_filters_open_tickets_by_department(monkeypatch):
     assert [ticket["id"] for ticket in response.json()] == ["roads"]
     assert response.json()[0]["distance_m"] == 42
     assert response.json()[0]["upvotes"] == 6
-    assert requested == [(23.7, 86.4, 100)]
+    assert requested == [(23.7, 86.4, 5000)]
 
 
 def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(monkeypatch):
@@ -252,6 +252,48 @@ def test_tracking_code_upvote_uses_atomic_rpc_and_returns_count(monkeypatch):
     assert response.json() == {"tracking_code": "ND-A1B2C3D4", "upvotes": 8}
     assert database.rpc_name == "increment_ticket_upvotes"
     assert database.rpc_args == {"p_tracking_code": "nd-a1b2c3d4"}
+
+
+@pytest.mark.parametrize(
+    ("upvotes", "upvote_count", "expected"),
+    [(None, 4, 4), (None, None, 0), (3, None, 3)],
+)
+def test_present_ticket_normalizes_missing_upvote_counts(upvotes, upvote_count, expected):
+    ticket = main._present_ticket({"upvotes": upvotes, "upvote_count": upvote_count})
+
+    assert ticket["upvotes"] == expected
+    assert ticket["upvote_count"] == expected
+
+
+def test_default_cors_origins_include_deployed_web_and_local_dev_ports():
+    origins = main._cors_origins("")
+
+    assert "https://nagardrishti-blond.vercel.app" in origins
+    assert "http://localhost:3000" in origins
+    assert "http://localhost:3001" in origins
+    assert "http://127.0.0.1:3000" in origins
+
+
+def test_configured_cors_origins_are_added_without_duplicates():
+    origins = main._cors_origins("https://preview.example.test,http://localhost:3000")
+
+    assert origins.count("http://localhost:3000") == 1
+    assert "https://preview.example.test" in origins
+
+
+@pytest.mark.parametrize("origin", [
+    "https://nagardrishti-blond.vercel.app",
+    "http://localhost:3000",
+    "http://localhost:3001",
+])
+def test_cors_preflight_allows_web_origins(origin):
+    response = client.options(
+        "/health",
+        headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
 
 
 def test_tracking_code_upvote_is_limited_to_thirty_requests_per_minute(monkeypatch):
@@ -607,6 +649,74 @@ def test_resolving_ticket_queues_reporter_email_with_note_and_proof(monkeypatch)
     assert "Status: Resolved" in message["text"]
     assert "The road surface was repaired." in message["text"]
     assert "https://example.test/after.jpg" in message["text"]
+
+
+def test_resolution_email_without_provider_configuration_logs_and_returns(caplog, monkeypatch):
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("RESEND_FROM_EMAIL", raising=False)
+
+    with caplog.at_level("WARNING"):
+        main._dispatch_resolution_email("citizen@example.test", "ND-NO-CONFIG", None, None)
+
+    assert "RESEND_API_KEY" in caplog.text
+
+
+def test_resolution_without_reporter_email_logs_and_does_not_queue(monkeypatch, caplog):
+    ticket = {
+        "id": "ticket-id", "tracking_code": "ND-NO-REPORTER", "category": "pothole",
+        "summary": "Road issue", "ward": "Central", "department": "PWD / Road Construction Department",
+        "jurisdiction_label": "Central, Bihar", "status": "pending", "latitude": 25.0, "longitude": 85.0,
+        "photo_url": "https://example.test/before.jpg", "resolution_photo_url": None,
+        "upvote_count": 0, "upvotes": 0, "created_at": "2026-01-01T00:00:00+00:00",
+        "escalated_at": None, "resolved_at": None, "reporter_email": None,
+    }
+
+    class StatusQuery:
+        def __init__(self, values=None):
+            self.values = values
+            self.fields = None
+
+        def select(self, fields):
+            self.fields = fields
+            return self
+
+        def update(self, values):
+            self.values = values
+            return self
+
+        def eq(self, field, value):
+            return self
+
+        def maybe_single(self):
+            return self
+
+        def execute(self):
+            if self.values:
+                ticket.update(self.values)
+                return SimpleNamespace(data=[dict(ticket)])
+            return SimpleNamespace(data=dict(ticket))
+
+    class StatusSupabase:
+        def table(self, name):
+            assert name == "tickets"
+            return StatusQuery()
+
+    scheduled = []
+    monkeypatch.setattr(main, "supabase", StatusSupabase())
+    monkeypatch.setenv("ADMIN_PASSCODE", "test-admin-passcode")
+    monkeypatch.setattr(main.BackgroundTasks, "add_task", lambda self, func, *args, **kwargs: scheduled.append(func))
+
+    with caplog.at_level("INFO"):
+        result = main.update_ticket_status(
+            main.BackgroundTasks(),
+            "ticket-id",
+            main.StatusUpdate(status="resolved", resolution_photo_url="https://example.test/after.jpg"),
+            "test-admin-passcode",
+        )
+
+    assert result["status"] == "resolved"
+    assert scheduled == []
+    assert "no reporter_email is configured" in caplog.text
 
 
 def test_create_ticket_returns_insert_failure_detail_outside_production(monkeypatch):
