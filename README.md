@@ -13,10 +13,12 @@ NagarDrishti is an India-first, zero-login civic issue reporting and dispatch pl
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white">
   <img alt="Tailwind CSS" src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white">
   <img alt="Leaflet" src="https://img.shields.io/badge/Leaflet-199900?style=for-the-badge&logo=leaflet&logoColor=white">
+  <img alt="Framer Motion" src="https://img.shields.io/badge/Framer_Motion-0055FF?style=for-the-badge&logo=framer&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white">
   <img alt="Supabase" src="https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white">
+  <img alt="PostGIS" src="https://img.shields.io/badge/PostGIS-4169E1?style=for-the-badge&logo=postgresql&logoColor=white">
   <img alt="Google Gemini" src="https://img.shields.io/badge/Google_Gemini-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white">
   <img alt="OpenStreetMap Nominatim" src="https://img.shields.io/badge/OpenStreetMap_Nominatim-7EBC6F?style=for-the-badge&logo=openstreetmap&logoColor=white">
   <img alt="Resend" src="https://img.shields.io/badge/Resend-000000?style=for-the-badge&logo=resend&logoColor=white">
@@ -28,7 +30,7 @@ The app is designed for localities across India rather than one municipality or 
 
 ## Key Features
 
-- **Zero-login citizen reporting:** a focused Photo → GPS/Pin → Submit flow with browser geolocation, manual location search, draggable map pin, and optional Web Speech API voice notes.
+- **Zero-login citizen reporting:** a focused Photo → GPS/Pin → Submit flow. Camera capture requests high-accuracy GPS in parallel; gallery uploads prefer embedded EXIF GPS and otherwise request device location. Canvas compresses images to a maximum 1,600-pixel edge before classification or upload. Manual location search, draggable map pins, and optional Web Speech API voice notes are available.
 - **AI-assisted Indian civic triage:** Google Gemini returns structured category, canonical department, summary, and severity. Category-based routing is preselected and citizens can override it before submission: pothole → PWD / Road Construction Department; garbage → Municipal Corporation / Nagar Nigam / Nagar Parishad (Sanitation & Local Roads); streetlight → Electricity Board / DISCOM (Streetlights & Power); water → Water Supply / PHED / Jal Board; drainage → Drainage & Sewerage Board; traffic and transport → Traffic Police / Transport Department; other → District Collectorate / DC Office (General Grievance). A local classification fallback is available when Gemini is not configured or reachable.
 - **India-locality routing:** OpenStreetMap Nominatim reverse geocoding pre-fills editable Ward / Locality, District, State, and PIN fields and provides a live `jurisdiction_label`. The base ticket schema stores optional district/state/PIN details in a compact marker in `summary`; API responses restore them as structured fields without requiring extra database columns. No city or state is hardcoded.
 - **Interactive map:** Leaflet supports street and satellite layers, draggable pins, ticket markers, nearby ticket refresh, and desktop-safe page scrolling.
@@ -66,29 +68,32 @@ Add the screenshots below to `docs/screenshots/` using these filenames:
 | Web hosting | Vercel (`apps/web`) |
 | API hosting | Render (`apps/api`) |
 
-## Architecture Overview
+## End-to-End Architecture & Workflow
 
 ```text
-Citizen / Admin browser
-  |  report, track, filter, and admin requests
+Citizen browser
+  |-- Take Photo + GPS in parallel
+  |-- OR gallery photo -> EXIF GPS (when present) -> device GPS fallback
   v
-Next.js client (Vercel) --------------------------> OpenStreetMap Nominatim
-  |  forward locality search                            forward geocoding
+Canvas resize (max 1,600px) + adaptive JPEG compression
+  |-- photo + note -------------------------------> FastAPI -> Gemini structured classification
+  |-- selected pin -------------------------------> FastAPI -> Nominatim reverse geocoding
+  |                                                  Ward/Locality, District, State, PIN
+  |-- nearby viewport (default 5 km) ------------> Supabase PostGIS
+  |-- pre-submit duplicate check (default 50 m) --> ST_DWithin on GEOGRAPHY(POINT, 4326)
   v
-FastAPI service (Render)
-  |-- classify photo/note -------------------------> Google Gemini (optional)
-  |-- reverse-geocode pin --------------------------> OpenStreetMap Nominatim
-  |                                                    locality, district, state, PIN
-  |-- save/query tickets and nearby matches -------> Supabase PostgreSQL + PostGIS
-  |                                                    GEOGRAPHY(POINT, 4326)
-  |                                                    ST_DWithin / ticket data
-  |-- after ticket insert: match office contact ---> department_contacts
-  |                                                    |
-  |                                                    +--> FastAPI background task --> Resend (optional)
-  +<-- ticket, tracking, and dispatch result ---------+
+Submit ticket -> category-based Indian department route -> Supabase tickets
+  |                                                |
+  |                                                +--> exact office lookup
+  |                                                     -> FastAPI BackgroundTasks -> Resend
+  |                                                     -> optional reporter resolution email
+  v
+Shareable tracking link + Track drawer <---------- status, evidence, proof photo
+  ^
+  +-- Passcode-gated Admin GIS -> status update + required resolution proof -> Supabase
 ```
 
-The browser also loads map tiles directly from OpenStreetMap, Esri, and CARTO. Ticket creation only performs the contact lookup and queueing; the best-effort Resend request runs in a FastAPI background task after the ticket response is prepared.
+The browser also loads map tiles directly from Esri and CARTO labels. Department dispatch is best-effort: ticket creation performs the exact contact lookup and queues Resend in a FastAPI background task, so provider failure does not invalidate a saved report.
 
 ## Project Structure
 
@@ -148,7 +153,7 @@ Copy the templates to local environment files and provide secrets only in local 
 | `GEMINI_API_KEY` | Optional | Enables Gemini photo and note classification; otherwise local keyword fallback is used. |
 | `GEMINI_MODEL` | Optional | Gemini model name; defaults in code to `gemini-2.0-flash`. |
 | `ADMIN_PASSCODE` | For admin mutations | Shared passcode verified by the API for protected status and escalation actions. |
-| `WEB_ORIGIN` | Optional | Comma-separated additional CORS origins; built-in defaults include the production Vercel URL and localhost/127.0.0.1 ports 3000–3001. Also a fallback base URL for email links. |
+| `WEB_ORIGIN` | Optional | Comma-separated additional CORS origins; built-in defaults include the production Vercel URL, `nagardrishti-*.vercel.app` preview deployments, and localhost/127.0.0.1 ports 3000–3001. Also a fallback base URL for email links. |
 | `FRONTEND_URL` | Optional | Frontend base URL used when constructing tracking links in department email; falls back to `WEB_ORIGIN`. |
 | `RESEND_API_KEY` | Optional | Resend API credential. |
 | `RESEND_FROM_EMAIL` | Optional | Verified Resend sender address. |
@@ -164,10 +169,19 @@ Copy the templates to local environment files and provide secrets only in local 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Public base URL of the FastAPI service. Set it to the deployed API URL for the Vercel build. |
+| `NEXT_PUBLIC_BUILD_TAG` | `local` | Optional status-strip label for the current deploy or commit. |
 
 ## Database Schema
 
 Apply the SQL files in `supabase/migrations` in numeric order through `007_ticket_reporter_upvotes.sql`. `006_ticket_indian_address.sql` remains optional: the current API deliberately avoids those columns for compatibility and round-trips district/state/PIN in the existing `summary` column. Migration `007` adds `tickets.upvotes` and nullable `tickets.reporter_email`, synchronizes the new count with the legacy `upvote_count`, and adds the atomic tracking-code upvote RPC. The reverse-geocode endpoint returns Nominatim's locality, district, state, and postcode alongside `jurisdiction_label`; the citizen can edit these values before they are stored with a ticket. The API requires the configured Supabase database for ticket operations and does not substitute hardcoded ticket fixtures.
+
+Before a demo against an existing database, confirm these migration `007` columns exist (apply the full migration, not just this column check, to enable atomic voting):
+
+```sql
+ALTER TABLE public.tickets
+  ADD COLUMN IF NOT EXISTS upvotes integer NOT NULL DEFAULT 0 CHECK (upvotes >= 0),
+  ADD COLUMN IF NOT EXISTS reporter_email text;
+```
 
 - **`public.tickets`** stores `id`, unique `tracking_code`, `category`, `summary`, `ward`/locality, `department`, `jurisdiction_label`, `status`, latitude/longitude, PostGIS `location` as `GEOGRAPHY(POINT, 4326)`, evidence and resolution photo references, `upvote_count`, `upvotes`, optional `reporter_email`, and created/updated/escalated/resolved timestamps. District, State, and PIN are carried in `summary` by the current API (migration `006` can add dedicated columns if desired). A GIST index supports spatial queries. A database constraint prevents `resolved` status without `resolution_photo_url`.
 - **`public.ticket_upvotes`** stores a ticket and voter key, with a unique ticket/voter constraint and a trigger that maintains both `tickets.upvote_count` and `tickets.upvotes`. The public `+1` route uses the atomic `increment_ticket_upvotes` RPC.

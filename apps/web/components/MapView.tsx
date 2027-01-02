@@ -189,7 +189,7 @@ export default function MapView({ tickets = [], location, userLocation, userAccu
               onClick={() => onTicketUpvote(ticket.tracking_code)}
               disabled={alreadyUpvoted || upvotingTicketCode === ticket.tracking_code}
               aria-pressed={alreadyUpvoted}
-              className="mt-2 min-h-9 rounded-full border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="tap-target mt-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 disabled:cursor-not-allowed disabled:opacity-60"
             >+1 · I see this too ({upvotes})</button>}
           </Popup>
         </Marker>;

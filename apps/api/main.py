@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 from urllib.parse import quote, unquote
 
 import httpx
@@ -113,6 +113,14 @@ class TicketCreate(StrictModel):
     longitude: float = Field(ge=-180, le=180)
     photo_url: str = Field(min_length=1, max_length=MAX_IMAGE_DATA_URL_LENGTH)
 
+    @field_validator("ward")
+    @classmethod
+    def validate_ward(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Ward / locality cannot be empty")
+        return normalized
+
     @field_validator("reporter_email")
     @classmethod
     def validate_reporter_email(cls, value: str | None) -> str | None:
@@ -182,6 +190,7 @@ origins = _cors_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
+    allow_origin_regex=r"https://nagardrishti(?:-[a-z0-9-]+)*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -256,6 +265,34 @@ def _distance_m(latitude: float, longitude: float, row: dict[str, Any]) -> float
     return 6_371_000 * 2 * math.asin(min(1, math.sqrt(haversine)))
 
 
+def _execute_ticket_select(
+    fields: str,
+    configure: Callable[[Any], Any] | None = None,
+):
+    def execute(selected_fields: str):
+        query = _require_supabase().table("tickets").select(selected_fields)
+        if configure:
+            query = configure(query)
+        return query.execute()
+
+    try:
+        return execute(fields)
+    except Exception as exc:
+        requested_fields = fields.split(",")
+        error_text = str(exc).casefold()
+        missing_upvotes = "upvotes" in requested_fields and "upvotes" in error_text and (
+            "column" in error_text or "schema cache" in error_text or "42703" in error_text
+        )
+        if not missing_upvotes:
+            raise
+
+        legacy_fields = [field for field in requested_fields if field != "upvotes"]
+        if "upvote_count" not in legacy_fields:
+            legacy_fields.append("upvote_count")
+        logger.warning("The optional tickets.upvotes column is missing; using upvote_count for reads")
+        return execute(",".join(legacy_fields))
+
+
 def _all_tickets(
     ward: str | None = None,
     latitude: float | None = None,
@@ -272,11 +309,14 @@ def _all_tickets(
             rows = result.data or []
         except Exception:
             logger.warning("Nearby ticket RPC failed; falling back to public.tickets select", exc_info=True)
-            result = database.table("tickets").select(TICKET_FIELDS).order("created_at", desc=True).execute()
+            result = _execute_ticket_select(TICKET_FIELDS, lambda query: query.order("created_at", desc=True))
             rows = result.data or []
             rows = [row for row in rows if _distance_m(latitude, longitude, row) <= radius_m]
     else:
-        rows = database.table("tickets").select(TICKET_FIELDS).order("created_at", desc=True).execute().data or []
+        rows = _execute_ticket_select(
+            TICKET_FIELDS,
+            lambda query: query.order("created_at", desc=True),
+        ).data or []
     return [row for row in rows if not ward or row.get("ward") == ward]
 
 
@@ -287,8 +327,10 @@ def _is_strict_prod() -> bool:
 
 
 def _get_ticket(ticket_id: str) -> dict[str, Any] | None:
-    database = _require_supabase()
-    result = database.table("tickets").select(TICKET_FIELDS).eq("id", ticket_id).maybe_single().execute()
+    result = _execute_ticket_select(
+        TICKET_FIELDS,
+        lambda query: query.eq("id", ticket_id).maybe_single(),
+    )
     return _present_ticket(result.data) if result.data else None
 
 
@@ -592,13 +634,16 @@ def list_tickets(
     category: Category | None = Query(default=None),
     status: TicketStatus | None = Query(default=None),
     department: Department | None = Query(default=None),
-    jurisdiction: str | None = Query(default=None, min_length=1, max_length=200),
-    district: str | None = Query(default=None, min_length=1, max_length=100),
-    state: str | None = Query(default=None, min_length=1, max_length=100),
+    jurisdiction: str | None = Query(default=None, max_length=200),
+    district: str | None = Query(default=None, max_length=100),
+    state: str | None = Query(default=None, max_length=100),
     lat: float | None = Query(default=None, ge=-90, le=90),
     lng: float | None = Query(default=None, ge=-180, le=180),
     radius_m: float = Query(default=5000, gt=0, le=50000),
 ) -> list[dict[str, Any]]:
+    jurisdiction = (jurisdiction or "").strip() or None
+    district = (district or "").strip() or None
+    state = (state or "").strip() or None
     if (lat is None) != (lng is None):
         raise HTTPException(status_code=422, detail="Both lat and lng are required for nearby ticket queries")
     try:
@@ -654,6 +699,7 @@ def nearby_tickets(
     ]
 
 
+@app.get("/api/tickets/{tracking_code}")
 @app.get("/api/tickets/track/{tracking_code}")
 @limiter.limit("30/minute")
 def track_ticket(request: Request, tracking_code: str) -> dict[str, Any]:
@@ -661,13 +707,9 @@ def track_ticket(request: Request, tracking_code: str) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", normalized_code):
         raise HTTPException(status_code=404, detail="Ticket not found")
     try:
-        result = (
-            _require_supabase()
-            .table("tickets")
-            .select(TRACKING_FIELDS)
-            .ilike("tracking_code", normalized_code)
-            .maybe_single()
-            .execute()
+        result = _execute_ticket_select(
+            TRACKING_FIELDS,
+            lambda query: query.ilike("tracking_code", normalized_code).maybe_single(),
         )
     except HTTPException:
         raise

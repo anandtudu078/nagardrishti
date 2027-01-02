@@ -191,6 +191,21 @@ def test_nearby_ticket_list_forwards_center_and_radius(monkeypatch):
     }
 
 
+def test_empty_admin_filter_params_are_treated_as_unset(monkeypatch):
+    requested = []
+
+    def all_tickets(ward=None, latitude=None, longitude=None, radius_m=5000):
+        requested.append(ward)
+        return []
+
+    monkeypatch.setattr(main, "_all_tickets", all_tickets)
+    response = client.get("/api/tickets?jurisdiction=&district=&state=")
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert requested == [None]
+
+
 def test_nearby_endpoint_filters_open_tickets_by_department(monkeypatch):
     rows = [
         {"id": "roads", "department": "PWD / Road Construction Department", "status": "pending", "distance_m": 42, "upvote_count": 6},
@@ -242,6 +257,58 @@ def test_track_ticket_lookup_is_case_insensitive_and_returns_tracking_fields(mon
     assert not {"district", "state", "pin_code"}.intersection(database.query.fields)
 
 
+def test_tracking_code_short_alias_returns_same_tracking_response(monkeypatch):
+    ticket = {
+        "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
+        "ward": "Central", "status": "pending", "photo_url": "https://example.test/issue.jpg",
+        "resolution_photo_url": None, "latitude": 25.6, "longitude": 85.1,
+        "department": "PWD / Road Construction Department", "jurisdiction_label": "Central, Bihar",
+        "upvotes": 2, "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-01T10:00:00+00:00",
+    }
+    monkeypatch.setattr(main, "supabase", TrackingSupabase(ticket))
+
+    response = client.get("/api/tickets/nd-a1b2c3d4")
+
+    assert response.status_code == 200
+    assert response.json()["tracking_code"] == "ND-A1B2C3D4"
+    assert response.json()["upvotes"] == 2
+
+
+def test_tracking_lookup_falls_back_when_optional_upvotes_column_is_missing(monkeypatch, caplog):
+    class OptionalColumnQuery(TrackingTable):
+        def execute(self):
+            if "upvotes" in self.fields.split(","):
+                raise RuntimeError("column tickets.upvotes does not exist")
+            self.fallback_fields = self.fields
+            row = {key: value for key, value in self.row.items() if key != "upvotes"}
+            return SimpleNamespace(data=row)
+
+    class OptionalColumnSupabase:
+        def __init__(self):
+            self.query = OptionalColumnQuery({
+                "tracking_code": "ND-A1B2C3D4", "category": "pothole", "summary": "Road damage",
+                "ward": "Central", "status": "pending", "photo_url": "https://example.test/issue.jpg",
+                "resolution_photo_url": None, "latitude": 25.6, "longitude": 85.1,
+                "department": "PWD / Road Construction Department", "jurisdiction_label": "Central, Bihar",
+                "upvote_count": 4, "created_at": "2026-01-01T10:00:00+00:00", "updated_at": "2026-01-01T10:00:00+00:00",
+            })
+
+        def table(self, name):
+            assert name == "tickets"
+            return self.query
+
+    database = OptionalColumnSupabase()
+    monkeypatch.setattr(main, "supabase", database)
+
+    with caplog.at_level("WARNING"):
+        response = client.get("/api/tickets/track/ND-A1B2C3D4")
+
+    assert response.status_code == 200
+    assert response.json()["upvotes"] == 4
+    assert "upvotes" not in database.query.fallback_fields.split(",")
+    assert "optional tickets.upvotes column is missing" in caplog.text
+
+
 def test_tracking_code_upvote_uses_atomic_rpc_and_returns_count(monkeypatch):
     database = AtomicUpvoteSupabase()
     monkeypatch.setattr(main, "supabase", database)
@@ -283,6 +350,7 @@ def test_configured_cors_origins_are_added_without_duplicates():
 
 @pytest.mark.parametrize("origin", [
     "https://nagardrishti-blond.vercel.app",
+    "https://nagardrishti-git-demo-anand.vercel.app",
     "http://localhost:3000",
     "http://localhost:3001",
 ])
@@ -564,6 +632,16 @@ def test_invalid_reporter_email_is_rejected():
 
     assert response.status_code == 422
     assert "valid email" in response.json()["detail"]
+
+
+def test_ticket_rejects_whitespace_only_ward():
+    response = client.post("/api/tickets", json={
+        "category": "other", "summary": "A civic issue to inspect", "ward": "   ",
+        "latitude": 10.0, "longitude": 20.0, "photo_url": "https://example.test/issue.jpg",
+    }, headers={"X-Forwarded-For": "198.51.100.80"})
+
+    assert response.status_code == 422
+    assert "Ward / locality cannot be empty" in response.json()["detail"]
 
 
 def test_resolving_ticket_queues_reporter_email_with_note_and_proof(monkeypatch):
